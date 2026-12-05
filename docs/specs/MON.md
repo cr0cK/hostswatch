@@ -3,6 +3,7 @@ code: MON
 status: draft
 version: v0.1
 created: 2026-12-06
+tracking: "#3"
 ---
 
 # Hostswatch — MON specification
@@ -251,7 +252,7 @@ on a device, and reordering pins (unpin and pin again).
 
 ## Plans
 
-Each plan is one PR, delivered in order. Its delivery is stamped on the tracking issue.
+Each plan is one PR, delivered in order. Its delivery is stamped on the tracking issue, #3.
 
 ### MON-P1: repository, this device, top bar, menu, preferences
 

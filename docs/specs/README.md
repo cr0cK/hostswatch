@@ -25,4 +25,4 @@ delivery is recorded as stamps in its tracking issue.
 
 - `MON` (2026-12-06): the first release: the tailnet device list, sampling this device and the
   others over SSH, the top bar memory chips, the menu with each device's details, pinning, and
-  the preferences window.
+  the preferences window. Tracking: #3.
