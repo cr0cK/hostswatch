@@ -27,7 +27,7 @@ and the preferences window; open it in a browser. Where it and the rules disagre
 - The OpenSSH client `ssh` is needed to watch other devices; the `tailscale` CLI is needed to list
   them. Both are found on `PATH` when the extension is enabled. Without `tailscale`, Hostswatch
   watches this device only (see Devices). Without `ssh`, other devices show the error of Errors.
-- A watched device runs Linux with `/proc`, a POSIX `sh`, and GNU coreutils `df`, and accepts a
+- A watched device runs Linux with `/proc`, a POSIX `sh`, and GNU coreutils `df` and `timeout`, and accepts a
   non-interactive SSH login from this user, with a login shell that runs a `-c` command: a key in
   the SSH agent or in `~/.ssh/config`, and its host key already in `known_hosts`. Hostswatch never
   prompts, never stores a credential, never runs `sudo`, and installs nothing on any device.
@@ -124,7 +124,7 @@ clock.
 | Memory pressure | `some avg10` and `full avg10` of `/proc/pressure/memory`, in percent; `n/a` when the file is missing |
 | CPU usage | `1 − Δ(idle + iowait) / Δ(user + nice + system + idle + iowait + irq + softirq + steal)` of the `cpu` line of `/proc/stat`, in percent |
 | Load average | The three first fields of `/proc/loadavg`, with the CPU count: the number of `cpuN` lines of `/proc/stat` |
-| Filesystems | The `df -klP` rows (local filesystems only, so a hung network mount cannot stall the sample), one per distinct device (first column), each at its shortest mount point, sorted by mount point, at most 6; size and used in KiB |
+| Filesystems | The `df -klPT` rows of local filesystems, without the FUSE ones (type `fuse.*`, such as a cloud drive) and with `df` stopped after 3 seconds, so a hung mount cannot stall the sample; one per distinct device (first column), each at its shortest mount point, sorted by mount point, at most 6; size and used in KiB |
 | Disk I/O | Δ sectors read and written (fields 6 and 10 of `/proc/diskstats`) × 512 per second, summed over whole disks: names matching `^(sd[a-z]+\|vd[a-z]+\|xvd[a-z]+\|nvme\d+n\d+\|mmcblk\d+)$` |
 | Network | Δ received and transmitted bytes of `/proc/net/dev` per second, summed over every interface except `lo` and names starting with `veth`, `docker`, `br-`, `virbr`, `cni`, `flannel`, or `tailscale` |
 
@@ -353,7 +353,7 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
     echo "@@$f"; cat /proc/$f 2>/dev/null
   done
   echo @@boot_id; cat /proc/sys/kernel/random/boot_id 2>/dev/null
-  echo @@df; df -klP -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null
+  echo @@df; timeout 3 df -klPT -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null
   echo @@end
   ```
 
