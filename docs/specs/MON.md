@@ -124,7 +124,7 @@ clock.
 | Memory pressure | `some avg10` and `full avg10` of `/proc/pressure/memory`, in percent; `n/a` when the file is missing |
 | CPU usage | `1 − Δ(idle + iowait) / Δ(user + nice + system + idle + iowait + irq + softirq + steal)` of the `cpu` line of `/proc/stat`, in percent |
 | Load average | The three first fields of `/proc/loadavg`, with the CPU count: the number of `cpuN` lines of `/proc/stat` |
-| Filesystems | The `df -klPT` rows of local filesystems, without the FUSE ones (type `fuse.*`, such as a cloud drive) and with `df` stopped after 3 seconds, so a hung mount cannot stall the sample; one per distinct device (first column), each at its shortest mount point, sorted by mount point, at most 6; size and used in KiB |
+| Filesystems | The `df -klPT` rows of local filesystems, without the FUSE ones (type `fuse` or `fuse.*`, such as a cloud drive) and with `df` stopped after 3 seconds, so a hung mount cannot stall the sample; one per distinct device (first column), each at its shortest mount point, sorted by mount point, at most 6; size and used in KiB |
 | Disk I/O | Δ sectors read and written (fields 6 and 10 of `/proc/diskstats`) × 512 per second, summed over whole disks: names matching `^(sd[a-z]+\|vd[a-z]+\|xvd[a-z]+\|nvme\d+n\d+\|mmcblk\d+)$` |
 | Network | Δ received and transmitted bytes of `/proc/net/dev` per second, summed over every interface except `lo` and names starting with `veth`, `docker`, `br-`, `virbr`, `cni`, `flannel`, or `tailscale` |
 
