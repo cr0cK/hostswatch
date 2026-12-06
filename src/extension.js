@@ -15,7 +15,7 @@ import {
 } from './devices.js';
 import {sampleError} from './errors.js';
 import {
-    formatPercent, formatPressure, formatRate, formatUsedOf, formatUsedSlash, relativeTime,
+    boldNumbers, formatPercent, formatPressure, formatRate, formatUsedOf, formatUsedSlash, relativeTime,
 } from './format.js';
 import {memoryLevel} from './levels.js';
 import {memoryUsed, swapUsed} from './metrics.js';
@@ -48,6 +48,10 @@ function wrapLabel(text, params = {}) {
     label.clutter_text.line_wrap = true;
     label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
     return label;
+}
+
+function setBoldNumbers(label, text) {
+    label.clutter_text.set_markup(boldNumbers(text));
 }
 
 function setLevelClass(actor, level) {
@@ -149,7 +153,11 @@ class Details {
         this.swap = this._line('Swap');
         this.pressure = this._line('Pressure');
         this.cpu = this._line('CPU');
-        this.disks = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true});
+        // A grid, so the gauges and sizes of the disk lines line up whatever the mount names.
+        this.disks = new St.Widget({
+            style_class: 'hostswatch-disks', x_expand: true,
+            layout_manager: new Clutter.GridLayout({column_spacing: 8}),
+        });
         this.values.add_child(this.disks);
         this.diskLines = [];
         this.diskKey = null;
@@ -178,12 +186,19 @@ class Details {
             this.disks.destroy_all_children();
             this.diskLines = [];
             const list = filesystems?.length ? filesystems : [null];
+            const grid = this.disks.layout_manager;
             list.forEach((_filesystem, i) => {
-                const line = this._line(i === 0 ? 'Disk' : '', this.disks);
-                line.gauge = new Gauge('hostswatch-mini-gauge', false);
-                line.sizeLabel = new St.Label({style_class: 'hostswatch-size', y_align: Clutter.ActorAlign.CENTER});
-                line.add_child(line.gauge.actor);
-                line.add_child(line.sizeLabel);
+                const line = {
+                    caption: new St.Label({text: i === 0 ? 'Disk' : '', style_class: 'hostswatch-caption'}),
+                    text: new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER}),
+                    gauge: new Gauge('hostswatch-mini-gauge', false),
+                    sizeLabel: new St.Label({
+                        style_class: 'hostswatch-size',
+                        x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.CENTER,
+                    }),
+                };
+                [line.caption, line.text, line.gauge.actor, line.sizeLabel]
+                    .forEach((actor, column) => grid.attach(actor, column, i, 1, 1));
                 this.diskLines.push(line);
             });
             this.diskKey = key;
@@ -200,7 +215,7 @@ class Details {
             line.text.text = filesystem.mount;
             line.gauge.actor.visible = true;
             line.gauge.set(filesystem.used / filesystem.size * 100, 'normal');
-            line.sizeLabel.text = formatUsedOf(filesystem.used, filesystem.size);
+            setBoldNumbers(line.sizeLabel, formatUsedOf(filesystem.used, filesystem.size));
         });
     }
 }
@@ -518,31 +533,37 @@ export default class HostswatchExtension extends Extension {
             text: 'this device', opacity: DIM_OPACITY, style_class: 'hostswatch-this',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        row.pinIcon = new St.Icon({
-            icon_name: 'view-pin-symbolic', style_class: 'popup-menu-icon hostswatch-pin-icon',
-            opacity: DIM_OPACITY, y_align: Clutter.ActorAlign.CENTER,
+        // Pinned: always shown. Not pinned: shown dimmed while the row is hovered or focused, and
+        // not at all once the top bar is full. A click toggles the pin and leaves the row as it is.
+        row.pinButton = new St.Button({
+            style_class: 'hostswatch-pin-button', can_focus: true, y_align: Clutter.ActorAlign.CENTER,
+            child: new St.Icon({icon_name: 'view-pin-symbolic', style_class: 'popup-menu-icon hostswatch-pin-icon'}),
         });
+        row.pinButton.connect('clicked', () => this._togglePin(device.id));
+        for (const [actor, signal] of [
+            [row, 'notify::hover'], [row, 'notify::active'], [row.pinButton, 'notify::hover'],
+            [row.pinButton, 'key-focus-in'], [row.pinButton, 'key-focus-out'],
+        ])
+            actor.connect(signal, () => this._renderPinButton(row));
         row.spacer = new St.Widget({x_expand: true});
         row.gauge = new Gauge('hostswatch-mini-gauge', false);
         row.valueLabel = new St.Label({style_class: 'hostswatch-row-value', y_align: Clutter.ActorAlign.CENTER});
         const children = [
-            row.dot, row.nameLabel, row.thisLabel, row.pinIcon, row.spacer, row.gauge.actor, row.valueLabel,
+            row.dot, row.nameLabel, row.thisLabel, row.pinButton, row.spacer, row.gauge.actor, row.valueLabel,
         ];
         for (const child of children)
             row.add_child(child);
         row.onActivate(() => {
+            // Only a watchable device has details to show; any row collapses.
+            if (this._expanded !== device.id && !row.device.watchable)
+                return;
             this._expanded = this._expanded === device.id ? null : device.id;
             this._render();
         });
         const details = new Details();
-        const pin = new KeepOpenMenuItem({style_class: 'hostswatch-pin'});
-        pin.label = new St.Label({y_align: Clutter.ActorAlign.CENTER});
-        pin.add_child(pin.label);
-        pin.onActivate(() => this._togglePin(device.id));
         this._list.addMenuItem(row);
         this._list.addMenuItem(details.item);
-        this._list.addMenuItem(pin);
-        entry = {row, details, pin};
+        entry = {row, details};
         this._entries.set(device.id, entry);
         return entry;
     }
@@ -667,31 +688,28 @@ export default class HostswatchExtension extends Extension {
             if (!listed.has(id)) {
                 entry.row.destroy();
                 entry.details.item.destroy();
-                entry.pin.destroy();
                 this._entries.delete(id);
             }
         }
         if (this._expanded && !listed.has(this._expanded))
             this._expanded = null;
         devices.forEach((device, index) => {
-            const {row, details, pin} = this._entry(device);
-            this._list.moveMenuItem(row, index * 3);
-            this._list.moveMenuItem(details.item, index * 3 + 1);
-            this._list.moveMenuItem(pin, index * 3 + 2);
+            const {row, details} = this._entry(device);
+            this._list.moveMenuItem(row, index * 2);
+            this._list.moveMenuItem(details.item, index * 2 + 1);
             this._renderRow(row, device);
             this._renderDetails(details, device);
-            this._renderPin(pin, device);
         });
     }
 
-    _renderPin(pin, device) {
-        pin.visible = this._expanded === device.id && !device.local;
-        if (!pin.visible)
-            return;
+    _renderPinButton(row) {
+        const {device, pinButton} = row;
+        pinButton.visible = !device.local;
         const full = !device.pinned && this._pins().length >= MAX_PINS;
-        pin.label.text = device.pinned ? 'Unpin from top bar'
-            : full ? 'Top bar full: unpin a device first' : 'Pin to top bar';
-        pin.setSensitive(!full);
+        const hovered = row.hover || row.active || pinButton.hover || pinButton.has_key_focus();
+        pinButton.reactive = pinButton.can_focus = !full;
+        pinButton.opacity = device.pinned ? 255 : hovered && !full ? DIM_OPACITY : 0;
+        pinButton.accessible_name = device.pinned ? 'Unpin from top bar' : 'Pin to top bar';
     }
 
     _togglePin(id) {
@@ -707,7 +725,8 @@ export default class HostswatchExtension extends Extension {
         row.dot.style_class = `hostswatch-dot ${device.online ? 'hostswatch-online' : 'hostswatch-offline'}`;
         row.nameLabel.text = device.name;
         row.thisLabel.visible = device.local;
-        row.pinIcon.visible = device.pinned;
+        row.device = device;
+        this._renderPinButton(row);
         row.valueLabel.remove_style_class_name('hostswatch-row-error');
         row.valueLabel.opacity = DIM_OPACITY;
         if (!device.watchable) {
@@ -751,23 +770,24 @@ export default class HostswatchExtension extends Extension {
         details.values.opacity = state.stale ? STALE_OPACITY : 255;
         if (sample) {
             details.gauge.set(memory.percent, level);
-            details.memory.text.text = `${formatUsedOf(memory.used, memory.total)} · ${formatPercent(memory.percent)}`;
+            setBoldNumbers(details.memory.text,
+                `${formatUsedOf(memory.used, memory.total)} · ${formatPercent(memory.percent)}`);
             setLevelClass(details.memory.text, level);
             const swap = swapUsed(sample);
             details.swap.visible = swap !== null;
             if (swap)
-                details.swap.text.text = formatUsedOf(swap.used, swap.total);
-            details.pressure.text.text = sample.pressure
+                setBoldNumbers(details.swap.text, formatUsedOf(swap.used, swap.total));
+            setBoldNumbers(details.pressure.text, sample.pressure
                 ? `${formatPressure(sample.pressure.some)} some · ${formatPressure(sample.pressure.full)} full`
-                : 'n/a';
-            details.cpu.text.text = this._cpuText(sample, state.rates);
+                : 'n/a');
+            setBoldNumbers(details.cpu.text, this._cpuText(sample, state.rates));
             details.setDisks(sample.filesystems);
-            details.io.text.text = sample.disks
+            setBoldNumbers(details.io.text, sample.disks
                 ? `↓ ${formatRate(state.rates?.diskRead)} read · ↑ ${formatRate(state.rates?.diskWrite)} write`
-                : 'n/a';
-            details.network.text.text = sample.network
+                : 'n/a');
+            setBoldNumbers(details.network.text, sample.network
                 ? `↓ ${formatRate(state.rates?.netRx)} · ↑ ${formatRate(state.rates?.netTx)}`
-                : 'n/a';
+                : 'n/a');
         }
         details.error.visible = state.error !== null;
         details.error.text = state.error?.long ?? '';

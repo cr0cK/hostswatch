@@ -117,6 +117,16 @@ for text in 'this device' 'Memory' 'Swap' 'Pressure' 'CPU' 'Disk' 'I/O' 'Network
 done
 check "the menu lists /boot but not /home (same device as /)" \
     bash -c "grep -qF '|/boot|' <<<'$texts' && ! grep -qF '|/home|' <<<'$texts'"
+check "the disk gauges line up, and so do the right edges of their sizes" test "$(shell_eval "(() => {
+    const lines = $DETAILS.diskLines;
+    const x = a => Math.round(a.get_transformed_position()[0]);
+    const right = a => Math.round(a.get_transformed_position()[0] + a.get_transformed_size()[0]);
+    return lines.length >= 2 && new Set(lines.map(l => x(l.gauge.actor))).size === 1
+        && new Set(lines.map(l => right(l.sizeLabel))).size === 1;
+})()")" = true
+check "the values put their numbers in bold" test "$(shell_eval "[$DETAILS.memory.text, $DETAILS.cpu.text,
+    $DETAILS.diskLines[0].sizeLabel].every(l => l.clutter_text.use_markup
+    && l.clutter_text.get_layout().get_attributes() !== null)")" = true
 pointer_park
 menu_shot "$SHOTS/menu-details.png"
 pointer_click "$ROW"
@@ -346,18 +356,31 @@ gsettings reset "$HL_SCHEMA" pinned-devices
 ext_reload
 menu_open
 wait_for "$STATE('nDEV2').sample !== null" 20
-expand nDEV2
-check "the pin action reads Pin to top bar" test "$(shell_eval "$ENTRY('nDEV2').pin.label.text")" = "Pin to top bar"
-pointer_click "$ENTRY('nDEV2').pin"
+expand nDEV1
+PIN="$ENTRY('nDEV2').row.pinButton"
+pointer_park
+check "an unpinned row hides its pin" test "$(shell_eval "$PIN.opacity")" = 0
+pointer_move_to "$ENTRY('nDEV2').row.nameLabel"
+check "hovering the row shows its pin, dimmed" test "$(shell_eval "$PIN.opacity")" = 170
+menu_shot "$SHOTS/menu-pin-hover.png"
+pointer_click "$PIN"
 sleep 0.5
-check "pinning stores the device" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
-check "the menu stays open" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = true
+check "clicking the pin stores the device" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+check "the menu stays open, and the expanded row is still agent-01" \
+    test "$(shell_eval "$HL_EXT._indicator.menu.isOpen && $HL_EXT._expanded === 'nDEV1'")" = true
 check "a chip shows for it" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = true
-check "the action now reads Unpin from top bar" test "$(shell_eval "$ENTRY('nDEV2').pin.label.text")" = "Unpin from top bar"
-pointer_click "$ENTRY('nDEV2').pin"
+pointer_park
+check "a pinned row shows its pin at full opacity" test "$(shell_eval "$PIN.opacity")" = 255
+check "its accessible name is Unpin from top bar" \
+    test "$(shell_eval "$PIN.accessible_name")" = "Unpin from top bar"
+check "this device's row has no pin" test "$(shell_eval "$ENTRY('local').row.pinButton.visible")" = false
+pointer_click "$PIN"
 sleep 0.5
-check "unpinning removes it" test "$(pins_ids)" = "@a(ss) []"
-check "and its chip" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = false
+check "clicking it again unpins" test "$(pins_ids)" = "@a(ss) []"
+check "and removes its chip" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = false
+pointer_click "$ENTRY('nDEV5').row"
+sleep 0.3
+check "an offline device's row does not expand" test "$(shell_eval "$HL_EXT._expanded")" = nDEV1
 menu_close
 
 begin "Pinned chips: two pinned devices, one critical, sampled with the menu closed" 2
@@ -467,10 +490,10 @@ ext_reload
 wait_for "$STATE('nDEV2').sample !== null" 20
 sleep 0.5
 menu_open
-expand nDEV3
-check "the pin action reads Top bar full" \
-    test "$(shell_eval "$ENTRY('nDEV3').pin.label.text")" = "Top bar full: unpin a device first"
-check "and is insensitive" test "$(shell_eval "$ENTRY('nDEV3').pin.reactive")" = false
+pointer_move_to "$ENTRY('nDEV3').row.nameLabel"
+check "with the top bar full, a hovered unpinned row shows no pin" \
+    test "$(shell_eval "$ENTRY('nDEV3').row.pinButton.opacity")" = 0
+check "and its pin does not react" test "$(shell_eval "$ENTRY('nDEV3').row.pinButton.reactive")" = false
 check "six chips are made" test "$(shell_eval "$HL_EXT._chipBox.get_n_children()")" = 6
 shown=$(shell_eval "$HL_EXT._chipBox.get_children().filter(c => c.visible).length")
 check "this device's chip shows first, then the pins in order, as a prefix ($shown shown)" \

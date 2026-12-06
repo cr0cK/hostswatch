@@ -78,3 +78,12 @@ export function relativeTime(seconds) {
         return `${Math.floor(seconds / 3600)} h`;
     return `${Math.floor(seconds / 86400)} d`;
 }
+
+/**
+ * Pango markup of a details value with its numbers in bold, so they stand out from the words and
+ * units around them.
+ */
+export function boldNumbers(text) {
+    const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return escaped.replace(/\d+(?:\.\d+)?%?/g, '<b>$&</b>');
+}

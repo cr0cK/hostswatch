@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
+    boldNumbers,
     formatPercent, formatPressure, formatRate, formatSize, formatUsedOf, formatUsedSlash, relativeTime,
 } from '../src/format.js';
 
@@ -56,4 +57,13 @@ test('relative times at every boundary', () => {
     assert.equal(relativeTime(86400), '1 d');
     assert.equal(relativeTime(-1), 'unknown');
     assert.equal(relativeTime(null), 'unknown');
+});
+
+test('boldNumbers bolds each number with its percent sign and escapes markup', () => {
+    assert.equal(boldNumbers('41.2 of 62.0 GiB · 66%'), '<b>41.2</b> of <b>62.0</b> GiB · <b>66%</b>');
+    assert.equal(boldNumbers('3% · load 1.10 0.91 · 32 CPUs'),
+        '<b>3%</b> · load <b>1.10</b> <b>0.91</b> · <b>32</b> CPUs');
+    assert.equal(boldNumbers('↓ 0.0 B/s read'), '↓ <b>0.0</b> B/s read');
+    assert.equal(boldNumbers('n/a'), 'n/a');
+    assert.equal(boldNumbers('a < b & c'), 'a &lt; b &amp; c');
 });

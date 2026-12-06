@@ -206,8 +206,8 @@ From top to bottom:
 A device row shows:
 
 - a dot: green when online (this device always is), grey when offline;
-- the name, followed by `this device` in dim text on this device's row, and a pin glyph when
-  pinned;
+- the name, followed by `this device` in dim text on this device's row, or by the pin button on
+  any other row (see Pinning);
 - on the right, for a watchable device with values: a horizontal mini gauge (40 by 6 px, colored
   by level) and the memory used and total, such as `41.2 / 62.0 GiB`; when the last sample failed:
   the error's short text (see Errors) in amber, in place of the values; with no values and no
@@ -215,10 +215,10 @@ A device row shows:
   watchable: `shared device` when shared in, else its `OS` (`unknown OS` when missing), or
   `no SSH name` for an invalid name; offline: `last seen <relative time>`.
 
-Activating a row expands it below itself, and collapses any other; activating the expanded row
-collapses it. The menu stays open. A refresh updates the rows in place: the expanded row stays
-expanded as long as its device is listed. An offline or unwatchable device expands too, to show
-its pin action.
+Activating a watchable device's row expands it below itself, and collapses any other;
+activating the expanded row collapses it. Activating the row of a device that is not watchable
+does nothing: it has no details. The menu stays open. A refresh updates the rows in place: the
+expanded row stays expanded as long as its device is listed.
 
 The expanded details of a watchable device, each line in this order:
 
@@ -227,22 +227,25 @@ The expanded details of a watchable device, each line in this order:
 3. `Pressure 0.0% some · 0.0% full`.
 4. **CPU** `34% · load 2.10 1.85 1.50 · 16 CPUs`.
 5. **Disk**: one line per filesystem, `<mount>` with a mini gauge (neutral color) and
-   `412 of 952 GiB`, then `I/O ↓ 1.2 MB/s read · ↑ 300 kB/s write`.
+   `412 of 952 GiB`, then `I/O ↓ 1.2 MB/s read · ↑ 300 kB/s write`. The filesystem lines form a
+   grid: their gauges start at one x, and their sizes are right-aligned on one edge.
 6. **Network** `↓ 1.2 MB/s · ↑ 300 kB/s`.
 7. When the last sample failed: the error's long text, then `Updated <relative time> ago` when
    stale values are shown (`Updated just now` under a minute). Stale values in the details are at 60 % opacity.
-8. The pin action (see Pinning), except on this device's row.
 
-Before the first sample of a watchable device ends, the details show `Sampling…` and the pin
-action. An unwatchable device's details hold only the pin action.
+The numbers of lines 1 to 6 are bold (a percent sign with its number), and their words and units
+stay regular, so the values read at a glance. Before the first sample of a watchable device
+ends, the details show `Sampling…`.
 
 ## Pinning
 
-- **Pin to top bar** and **Unpin from top bar** are actions of an expanded row of any device but
-  this one. Pinning adds the device at the end of the pin order; unpinning removes it. With 5
-  devices pinned, **Pin to top bar** is insensitive and reads `Top bar full: unpin a device
-  first`. The menu
-  stays open and the top bar updates at once.
+- Every row but this device's has a pin button after the name. A pinned device's pin always
+  shows; an unpinned device's pin shows dimmed while its row is hovered or focused, and is
+  hidden otherwise. Clicking the pin pins or unpins the device and leaves the rows as they were
+  (it neither expands nor collapses one). Its accessible name is `Pin to top bar` or `Unpin from
+  top bar`. Pinning adds the device at the end of the pin order; unpinning removes it. With 5
+  devices pinned, an unpinned device's pin stays hidden and does not react. The menu stays open
+  and the top bar updates at once.
 - Pins are stored as `(ID, name)` pairs; the stored name is refreshed when the list shows a new
   name for the ID. A stored value edited elsewhere is read with each ID once, the first 5 only.
 - Unpinned devices are no longer sampled once the menu closes.
@@ -405,7 +408,7 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
   the chips, so it works the same with the pointer-press code of Shell 49 and the
   `Clutter.ClickGesture` of Shell 51.
 - **Rows that keep the menu open**: `PopupBaseMenuItem.activate()` emits `activate`, which closes
-  the menu. Device rows and the pin action override `activate()` to act without calling the
+  the menu. Device rows override `activate()` to act without calling the
   parent, as tailtray's keep-open rows do; keyboard activation goes through the same method.
 - **Shell 51**: `PopupMenu.open()` and `close()` take a parameters object in 51
   (gjs.guide porting guide); call them only through `PanelMenu.Button`'s own handling, or pass
@@ -435,11 +438,11 @@ row), Preferences (Pinned devices, `pinned-devices`).
   list and its sort, watchability, the `tailscale` failure reasons, pin storage and renames.
 - Headless GNOME Shell 49 and 51 with `scripts/fake-tailscale` and `scripts/fake-ssh` (answering
   per target from fixture files, recording calls): screenshots of two pinned chips (one
-  `critical`), the top bar with 5 pinned devices and the insensitive pin action, the menu with
+  `critical`), the top bar with 5 pinned devices and no pin on a hovered unpinned row, the menu with
   every row kind, a failed device's details for each error, the status
   line, and the Pinned devices group. Calls counted: no SSH call for an unpinned device while the
   menu is closed; one sample in flight per device; a failed device is sampled again after 30 s,
-  not 5 s; pin and unpin from the menu change `pinned-devices` and the chips at once; clicking a
+  not 5 s; pin and unpin from a row's pin button change `pinned-devices` and the chips at once; clicking a
   chip opens the menu with that device expanded; at 1280 px, 6 chips fold the last ones into
   `+N`, red when one of them is critical.
 - A real run between two tailnet machines, each watching the other, shows both chips with values
