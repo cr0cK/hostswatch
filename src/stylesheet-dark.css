@@ -1,0 +1,128 @@
+/* Hostswatch colours, for the dark Shell style. GNOME Shell loads the first of
+ * stylesheet-<style>.css and stylesheet.css that exists, so each file is complete: keep
+ * stylesheet-dark.css and stylesheet-light.css in step. They differ only in the menu colours:
+ * the top bar is dark in both styles. */
+
+/* Top bar: one chip per device, a vertical gauge, the name, and the memory percent. */
+.hostswatch-chips {
+  spacing: 6px;
+}
+.hostswatch-chip {
+  spacing: 5px;
+  padding: 0 6px;
+  border-radius: 99px;
+}
+.hostswatch-chip-gauge {
+  width: 6px;
+  height: 16px;
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.25);
+}
+.hostswatch-chip-gauge .hostswatch-gauge-fill {
+  border-radius: 2px;
+  background-color: #ffffff;
+}
+.hostswatch-chip-name {
+  font-weight: normal;
+}
+.hostswatch-chip-value {
+  font-feature-settings: "tnum";
+}
+.hostswatch-chip.hostswatch-level-warning .hostswatch-chip-value {
+  color: #f8c146;
+}
+.hostswatch-chip-gauge.hostswatch-level-warning .hostswatch-gauge-fill {
+  background-color: #f8c146;
+}
+/* Critical: a red pill, its text and gauge in white. */
+.hostswatch-chip.hostswatch-level-critical {
+  background-color: #c01c28;
+  color: #ffffff;
+}
+.hostswatch-chip.hostswatch-level-critical .hostswatch-chip-gauge {
+  background-color: rgba(255, 255, 255, 0.35);
+}
+.hostswatch-chip.hostswatch-level-critical .hostswatch-chip-gauge .hostswatch-gauge-fill {
+  background-color: #ffffff;
+}
+
+/* Menu. */
+.hostswatch-menu {
+  min-width: 380px;
+}
+.hostswatch-row {
+  spacing: 8px;
+}
+.hostswatch-row.hostswatch-expanded {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+.hostswatch-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+}
+.hostswatch-online {
+  background-color: #57e389;
+}
+.hostswatch-offline {
+  background-color: #77767b;
+}
+.hostswatch-this {
+  font-size: 0.9em;
+}
+.hostswatch-row-value,
+.hostswatch-size {
+  font-feature-settings: "tnum";
+}
+.hostswatch-row-error {
+  color: #f8c146;
+}
+.hostswatch-mini-gauge {
+  width: 40px;
+  height: 6px;
+  border-radius: 3px;
+  margin-right: 8px;
+  background-color: rgba(255, 255, 255, 0.18);
+}
+.hostswatch-details-gauge {
+  height: 8px;
+  border-radius: 4px;
+  margin-bottom: 6px;
+  background-color: rgba(255, 255, 255, 0.18);
+}
+.hostswatch-mini-gauge .hostswatch-gauge-fill,
+.hostswatch-details-gauge .hostswatch-gauge-fill {
+  border-radius: 3px;
+  background-color: rgba(255, 255, 255, 0.85);
+}
+.hostswatch-mini-gauge.hostswatch-level-warning .hostswatch-gauge-fill,
+.hostswatch-details-gauge.hostswatch-level-warning .hostswatch-gauge-fill {
+  background-color: #f8c146;
+}
+.hostswatch-mini-gauge.hostswatch-level-critical .hostswatch-gauge-fill,
+.hostswatch-details-gauge.hostswatch-level-critical .hostswatch-gauge-fill {
+  background-color: #ff7b63;
+}
+.hostswatch-line .hostswatch-level-warning {
+  color: #f8c146;
+}
+.hostswatch-line .hostswatch-level-critical {
+  color: #ff7b63;
+  font-weight: bold;
+}
+.hostswatch-details {
+  padding-left: 2.2em;
+}
+.hostswatch-line {
+  spacing: 8px;
+  padding: 1px 0;
+}
+.hostswatch-caption {
+  width: 5.5em;
+  font-size: 0.9em;
+  color: rgba(255, 255, 255, 0.6);
+}
+.hostswatch-error {
+  color: #f8c146;
+  padding-top: 4px;
+}

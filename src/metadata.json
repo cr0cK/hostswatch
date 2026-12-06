@@ -1,0 +1,13 @@
+{
+  "uuid": "hostswatch@cr0ck.github.io",
+  "name": "Hostswatch",
+  "description": "Keep the memory of this machine in sight from the top bar: CPU, memory, disk, and network, with a chip that turns amber, then red, before memory pressure takes it down.",
+  "shell-version": [
+    "49",
+    "50",
+    "51"
+  ],
+  "url": "https://github.com/cr0cK/hostswatch",
+  "settings-schema": "org.gnome.shell.extensions.hostswatch",
+  "version-name": "0.0.0"
+}

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.hostswatch" path="/org/gnome/shell/extensions/hostswatch/">
+    <key name="show-this-device" type="b">
+      <default>true</default>
+      <summary>Show this device</summary>
+      <description>Whether the top bar shows a chip for this device.</description>
+    </key>
+    <key name="refresh-interval" type="i">
+      <default>5</default>
+      <summary>Refresh interval</summary>
+      <description>Seconds between the end of a device's sample and the start of its next one.</description>
+      <range min="2" max="60"/>
+    </key>
+    <key name="memory-warning" type="i">
+      <default>80</default>
+      <summary>Memory warning</summary>
+      <description>Memory used percent from which a device's level is warning.</description>
+      <range min="50" max="99"/>
+    </key>
+    <key name="memory-critical" type="i">
+      <default>90</default>
+      <summary>Memory critical</summary>
+      <description>Memory used percent from which a device's level is critical.</description>
+      <range min="51" max="100"/>
+    </key>
+    <key name="pressure-warning" type="i">
+      <default>10</default>
+      <summary>Pressure warning</summary>
+      <description>Memory pressure (some avg10, percent) from which a device's level is warning.</description>
+      <range min="1" max="99"/>
+    </key>
+    <key name="pressure-critical" type="i">
+      <default>40</default>
+      <summary>Pressure critical</summary>
+      <description>Memory pressure (some avg10, percent) from which a device's level is critical.</description>
+      <range min="2" max="100"/>
+    </key>
+  </schema>
+</schemalist>
