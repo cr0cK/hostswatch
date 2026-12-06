@@ -321,9 +321,16 @@ for line in open(sys.argv[1]):
     if call["key"] == "nas":
         print(json.dumps(call["args"])); break
 ' "$HOSTSWATCH_FAKE_DIR/calls.log")
-for option in '"BatchMode=yes"' '"ControlMaster=auto"' '"ClearAllForwardings=yes"' '"PermitLocalCommand=no"' '"nas", "exec sh -c '"'"; do
-    check "ssh gets $option" grep -qF -- "$option" <<<"$args"
-done
+check "ssh gets exactly the spec's options, the name, and the fixed command" python3 - "$args" <<'PY'
+import json, sys
+args = json.loads(sys.argv[1])
+want = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=5',
+        '-o', 'ServerAliveCountMax=2', '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no',
+        '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no', '-o', 'UpdateHostKeys=no',
+        '-o', 'ControlMaster=auto', '-o', 'CONTROLPATH', '-o', 'ControlPersist=120', 'nas']
+got = ['CONTROLPATH' if a.startswith('ControlPath=') and a.endswith('/hostswatch/%C') else a for a in args[:-1]]
+sys.exit(not (got == want and args[-1].startswith("exec sh -c '") and args[-1].endswith("'")))
+PY
 check "no call for the phone, the offline device, or the invalid name" \
     test "$(fake_count pixel)$(fake_count old-laptop)$(fake_count 'my mac')" = 000
 pointer_park
@@ -448,15 +455,22 @@ check "a stopped backend reads Tailscale is Stopped" \
     test "$(shell_eval "$HL_EXT._statusLabel.text")" = "Tailscale unavailable: Tailscale is Stopped"
 menu_close
 
-begin "Pins: five pinned devices fill the top bar" 2
-gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nDEV2', 'nas'), ('nX1', 'gone-1'), ('nX2', 'gone-2'), ('nX3', 'gone-3')]"
+begin "Pins: five pinned devices fill the top bar, and the overflow folds into +N" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nX1', 'gone-1'), ('nX2', 'gone-2'), ('nX3', 'gone-3'), ('nDEV2', 'nas')]"
+fake_values nas '{"memUsedPct": 95}'
 ext_reload
+wait_for "$STATE('nDEV2').sample !== null" 20
+sleep 0.5
 menu_open
 expand nDEV3
 check "the pin action reads Top bar full" \
     test "$(shell_eval "$ENTRY('nDEV3').pin.label.text")" = "Top bar full: unpin a device first"
 check "and is insensitive" test "$(shell_eval "$ENTRY('nDEV3').pin.reactive")" = false
-check "six chips show" test "$(shell_eval "$HL_EXT._chipBox.get_n_children()")" = 6
+check "six chips are made" test "$(shell_eval "$HL_EXT._chipBox.get_n_children()")" = 6
+shown=$(shell_eval "$HL_EXT._chipBox.get_children().filter(c => c.visible).length")
+check "the ones that do not fit fold into +N ($shown shown)" \
+    test "$(shell_eval "$HL_EXT._more.visible && $HL_EXT._moreLabel.text")" = "+$((6 - shown))"
+check "a critical device folded away turns +N critical" test "$(level_of "$HL_EXT._more")" = critical
 pointer_park
 menu_shot "$SHOTS/menu-pins-full.png"
 menu_close

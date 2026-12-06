@@ -46,7 +46,7 @@ function pinnedGroup(settings) {
         rows.forEach(row => group.remove(row));
         const pins = settings.get_value('pinned-devices').deepUnpack();
         rows = pins.map(([id, name]) => {
-            const row = new Adw.ActionRow({title: name});
+            const row = new Adw.ActionRow({title: name, use_markup: false});
             const unpin = new Gtk.Button({label: 'Unpin', valign: Gtk.Align.CENTER});
             unpin.connect('clicked', () => {
                 const current = settings.get_value('pinned-devices').deepUnpack();

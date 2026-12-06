@@ -3,7 +3,8 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
 import {
-    deviceList, deviceName, isSshTarget, LOCAL_ID, MAX_PINS, pinDevice, readStatus, renamePins, unpinDevice,
+    deviceList, deviceName, isSshTarget, LOCAL_ID, MAX_PINS, normalizePins, pinDevice, readStatus, renamePins,
+    unpinDevice,
 } from '../src/devices.js';
 
 const STATUS = readFileSync(new URL('./fixtures/status.json', import.meta.url), 'utf8');
@@ -81,6 +82,18 @@ test('a device shared in from another tailnet is never watched', () => {
         assert.ok(device.shared && !device.watchable, name);
     }
     assert.ok(!list.find(d => d.name === 'nas').shared);
+});
+
+test('relays of a VPN provider are not listed', () => {
+    const json = JSON.parse(STATUS);
+    json.Peer.k9 = {ID: 'nM1', DNSName: 'se-sto-wg-001.mullvad.ts.net.', OS: 'linux', Online: true,
+        Location: {Country: 'Sweden', City: 'Stockholm'}};
+    assert.ok(!readStatus(ok(JSON.stringify(json))).peers.some(p => p.id === 'nM1'));
+});
+
+test('stored pins are read once each, five at most', () => {
+    const stored = [['a', 'a'], ['b', 'b'], ['a', 'x'], ['c', 'c'], ['d', 'd'], ['e', 'e'], ['f', 'f']];
+    assert.deepEqual(normalizePins(stored).map(([id]) => id), ['a', 'b', 'c', 'd', 'e']);
 });
 
 test('without Tailscale, the list is this device named by the host name', () => {

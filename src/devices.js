@@ -53,7 +53,8 @@ export function readStatus(result) {
         const tailnet = dnsSuffix(status.Self.DNSName);
         const peers = [];
         for (const peer of Object.values(isObject(status.Peer) ? status.Peer : {})) {
-            if (!isObject(peer) || typeof peer.ID !== 'string' || !peer.ID)
+            // A peer with a Location is a relay of a VPN provider (Mullvad), not a device of the tailnet.
+            if (!isObject(peer) || typeof peer.ID !== 'string' || !peer.ID || isObject(peer.Location))
                 continue;
             peers.push({
                 id: peer.ID,
@@ -118,6 +119,12 @@ export function pinDevice(pins, id, name) {
     if (pins.some(([pinned]) => pinned === id) || pins.length >= MAX_PINS)
         return pins;
     return [...pins, [id, name]];
+}
+
+/** Stored pins as the extension reads them: each ID once, at most MAX_PINS, in order. */
+export function normalizePins(pins) {
+    const seen = new Set();
+    return pins.filter(([id]) => !seen.has(id) && seen.add(id)).slice(0, MAX_PINS);
 }
 
 export function unpinDevice(pins, id) {

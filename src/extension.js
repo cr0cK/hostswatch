@@ -11,7 +11,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    deviceList, isSshTarget, MAX_PINS, pinDevice, readStatus, renamePins, unpinDevice,
+    deviceList, isSshTarget, MAX_PINS, normalizePins, pinDevice, readStatus, renamePins, unpinDevice,
 } from './devices.js';
 import {sampleError} from './errors.js';
 import {
@@ -23,6 +23,9 @@ import {COLLECT_SCRIPT, parseSample} from './parse.js';
 import {CommandRunner} from './runner.js';
 import {Sampler} from './sampler.js';
 
+// Pixels kept free between the chips and the clock, and between two chips.
+const CHIP_MARGIN = 12;
+const CHIP_SPACING = 6;
 const SAMPLE_TIMEOUT_SECONDS = 10;
 const STATUS_TIMEOUT_SECONDS = 10;
 const STATUS_INTERVAL_SECONDS = 30;
@@ -246,6 +249,12 @@ export default class HostswatchExtension extends Extension {
     }
 
     disable() {
+        for (const [object, id] of this._panelSignals ?? [])
+            object.disconnect(id);
+        this._panelSignals = null;
+        if (this._fitId)
+            GLib.Source.remove(this._fitId);
+        this._fitId = 0;
         if (this._statusTimer)
             GLib.Source.remove(this._statusTimer);
         this._statusTimer = 0;
@@ -280,11 +289,11 @@ export default class HostswatchExtension extends Extension {
         const directory = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'hostswatch']);
         if (GLib.mkdir_with_parents(directory, 0o700) !== 0)
             return [];
-        return ['-o', 'ControlMaster=auto', '-o', `ControlPath=${directory}/%C`, '-o', 'ControlPersist=60'];
+        return ['-o', 'ControlMaster=auto', '-o', `ControlPath=${directory}/%C`, '-o', 'ControlPersist=120'];
     }
 
     _pins() {
-        return this._settings.get_value('pinned-devices').deepUnpack();
+        return normalizePins(this._settings.get_value('pinned-devices').deepUnpack());
     }
 
     _setPins(pins) {
@@ -345,9 +354,11 @@ export default class HostswatchExtension extends Extension {
         const renamed = renamePins(pins, devices);
         if (renamed !== pins)
             this._setPins(renamed);
-        const watchable = new Set(devices.filter(d => d.watchable).map(d => d.id));
-        for (const id of this._known ?? []) {
-            if (!watchable.has(id))
+        // A device that stops being watchable, or changes its name (another SSH target), forgets
+        // its values; a sample still running against the old name is killed.
+        const watchable = new Map(devices.filter(d => d.watchable).map(d => [d.id, d.name]));
+        for (const [id, name] of this._known ?? []) {
+            if (watchable.get(id) !== name)
                 this._sampler.forget(id);
         }
         this._known = watchable;
@@ -378,6 +389,9 @@ export default class HostswatchExtension extends Extension {
                 if (sample)
                     return {sample};
             }
+            // A dead shared connection (after a suspend, a network change) would fail the retry too.
+            if (remote && this._controlOptions.length && (reply.timedOut || reply.exitCode === 255))
+                this._runner?.start([this._ssh, ...this._controlOptions, '-O', 'exit', device.name], 5);
             return {error: sampleError(reply, device?.name ?? id, remote)};
         });
         return {result, kill: handle.kill};
@@ -410,11 +424,23 @@ export default class HostswatchExtension extends Extension {
             gicon: Gio.FileIcon.new(Gio.File.new_for_path(`${this.path}/hostswatch-symbolic.svg`)),
             style_class: 'system-status-icon',
         });
+        // The chips that do not fit the top bar fold into this one, colored by their worst level.
+        this._more = new St.BoxLayout({style_class: 'hostswatch-chip hostswatch-more', y_align: Clutter.ActorAlign.CENTER});
+        this._moreLabel = new St.Label({style_class: 'hostswatch-chip-value', y_align: Clutter.ActorAlign.CENTER});
+        this._more.add_child(this._moreLabel);
         box.add_child(this._chipBox);
+        box.add_child(this._more);
         box.add_child(this._icon);
         this._indicator.add_child(box);
         this._chips = new Map();
         Main.panel.addToStatusArea(this.uuid, this._indicator, 0, 'right');
+        // The room left for the chips changes with the screen, the clock, and the other indicators.
+        this._panelSignals = [
+            [Main.panel, Main.panel.connect('notify::width', () => this._queueFit())],
+            [Main.panel._centerBox, Main.panel._centerBox.connect('notify::width', () => this._queueFit())],
+            [Main.panel._rightBox, Main.panel._rightBox.connect('child-added', () => this._queueFit())],
+            [Main.panel._rightBox, Main.panel._rightBox.connect('child-removed', () => this._queueFit())],
+        ];
         this._indicator.menu.connect('open-state-changed', (_menu, open) => {
             if (!this._sampler)
                 return;
@@ -423,8 +449,9 @@ export default class HostswatchExtension extends Extension {
                 const chosen = this._chipUnderPointer();
                 if (chosen)
                     this._expanded = chosen;
-                this._readStatus();
             }
+            if (open)
+                this._readStatus();
             this._updateTargets();
             if (open)
                 this._sampler.menuOpened();
@@ -555,11 +582,58 @@ export default class HostswatchExtension extends Extension {
         });
         this._chipBox.visible = devices.length > 0;
         this._icon.visible = devices.length === 0;
+        this._fitChips();
+    }
+
+    _queueFit() {
+        if (this._fitId)
+            return;
+        this._fitId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._fitId = 0;
+            this._fitChips();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    /**
+     * Shows the chips that fit in the right half of the top bar, in order, and folds the rest into
+     * the `+N` chip. The first chip always shows.
+     */
+    _fitChips() {
+        if (!this._indicator)
+            return;
+        const panel = Main.panel;
+        const others = panel._rightBox.get_children()
+            .filter(child => child !== this._indicator.container)
+            .reduce((sum, child) => sum + (child.visible ? child.width : 0), 0);
+        const padding = this._indicator.width - this._indicator.get_child_at_index(0).width;
+        let room = (panel.width - panel._centerBox.width) / 2 - others - Math.max(0, padding) - CHIP_MARGIN;
+        const devices = this._chipDevices();
+        const chips = devices.map(device => this._chips.get(device.id)).filter(Boolean);
+        const widths = chips.map(chip => chip.actor.get_preferred_width(-1)[1] + CHIP_SPACING);
+        const fits = widths.reduce((sum, width) => sum + width, 0) <= room;
+        let shown = fits ? chips.length : 0;
+        if (!fits) {
+            room -= this._more.get_preferred_width(-1)[1] + CHIP_SPACING;
+            for (const width of widths) {
+                if (shown > 0 && width > room)
+                    break;
+                room -= width;
+                shown++;
+            }
+        }
+        chips.forEach((chip, index) => (chip.actor.visible = index < shown));
+        const hidden = devices.slice(shown);
+        this._more.visible = hidden.length > 0;
+        this._moreLabel.text = `+${hidden.length}`;
+        const levels = hidden.map(device => (device.watchable ? this._view(device).level : null));
+        setLevelClass(this._more, ['critical', 'warning'].find(level => levels.includes(level)) ?? null);
     }
 
     _renderChip(chip, device) {
-        const name = device.name.length > NAME_MAX_CHARS
-            ? `${device.name.slice(0, NAME_MAX_CHARS - 1)}…` : device.name;
+        const characters = Array.from(device.name);
+        const name = characters.length > NAME_MAX_CHARS
+            ? `${characters.slice(0, NAME_MAX_CHARS - 1).join('')}…` : device.name;
         chip.name.text = name;
         if (!device.watchable) {
             setLevelClass(chip.actor, null);
@@ -634,7 +708,10 @@ export default class HostswatchExtension extends Extension {
         row.valueLabel.opacity = DIM_OPACITY;
         if (!device.watchable) {
             row.gauge.actor.visible = false;
-            if (!device.online) {row.valueLabel.text = `last seen ${relativeTime((Date.now() - device.lastSeen) / 1000)}`;} else {
+            if (!device.online) {
+                row.valueLabel.text = device.lastSeen === null ? 'last seen unknown'
+                    : `last seen ${relativeTime((Date.now() - device.lastSeen) / 1000)}`;
+            } else {
                 row.valueLabel.text = device.shared ? 'shared device'
                     : isSshTarget(device.name) ? device.os || 'unknown OS' : 'no SSH name';
             }
