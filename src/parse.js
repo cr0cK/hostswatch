@@ -39,8 +39,8 @@ function finite(value) {
 }
 
 function parseUptime(lines) {
-    const value = Number.parseFloat((lines[0] ?? '').trim().split(/\s+/)[0]);
-    return finite(value);
+    const token = (lines[0] ?? '').trim().split(/\s+/)[0];
+    return token ? finite(Number(token)) : null;
 }
 
 function parseStat(lines) {
@@ -124,13 +124,14 @@ function parseDf(lines) {
     // df -klPT: Filesystem, Type, 1024-blocks, Used, Available, Capacity, Mounted on.
     const byDevice = new Map();
     for (const line of lines) {
-        const fields = line.trim().split(/\s+/);
-        if (fields.length < 7 || fields[0] === 'Filesystem' || fields[1] === 'fuse' || fields[1].startsWith('fuse.'))
+        // A mount point can hold spaces, even several in a row: everything after the sixth field.
+        const match = /^(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+\d+\s+\S+\s+(.+)$/.exec(line.trim());
+        if (!match || match[2] === 'fuse' || match[2].startsWith('fuse.'))
             continue;
-        const size = Number(fields[2]);
-        const used = Number(fields[3]);
-        // A mount point can hold spaces: everything from the seventh field on.
-        const mount = fields.slice(6).join(' ');
+        const fields = [match[1]];
+        const size = Number(match[3]);
+        const used = Number(match[4]);
+        const mount = match[5];
         if (!Number.isFinite(size) || !Number.isFinite(used) || !mount.startsWith('/'))
             continue;
         const known = byDevice.get(fields[0]);

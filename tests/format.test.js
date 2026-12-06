@@ -24,7 +24,10 @@ test('used and total share the total unit', () => {
 });
 
 test('rates are decimal, one decimal under 10', () => {
-    assert.equal(formatRate(0), '0 B/s');
+    assert.equal(formatRate(0), '0.0 B/s');
+    assert.equal(formatRate(1.5), '1.5 B/s');
+    assert.equal(formatRate(9.94), '9.9 B/s');
+    assert.equal(formatRate(10), '10 B/s');
     assert.equal(formatRate(999), '999 B/s');
     assert.equal(formatRate(1000), '1.0 kB/s');
     assert.equal(formatRate(9_950), '9.9 kB/s');

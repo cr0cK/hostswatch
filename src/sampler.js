@@ -61,9 +61,38 @@ export class Sampler {
         }
         for (const id of ids) {
             if (!previous.has(id))
-                this._queue.add(id);
+                this._resume(id);
         }
         this._pump();
+    }
+
+    /**
+     * A device that becomes a target again is sampled when its next sample is due: an interval
+     * after its last success, RETRY_SECONDS after its last failure, at once when it has none.
+     */
+    _resume(id) {
+        const device = this._devices.get(id);
+        if (!device || device.lastEnd === null) {
+            this._queue.add(id);
+            return;
+        }
+        const delay = (device.error ? RETRY_SECONDS : this._intervalSeconds()) * 1000;
+        const wait = device.lastEnd + delay - this._now();
+        if (wait <= 0)
+            this._queue.add(id);
+        else
+            this._schedule(id, device, wait);
+    }
+
+    _schedule(id, device, milliseconds) {
+        this._clearDeviceTimer(device);
+        device.timer = this._setTimer(milliseconds, () => {
+            device.timer = 0;
+            if (this._targets.includes(id)) {
+                this._queue.add(id);
+                this._pump();
+            }
+        });
     }
 
     /** Samples at once every target with no sample running whose last one ended over one interval ago. */
@@ -171,13 +200,7 @@ export class Sampler {
                 device.error = reply.error;
             }
             const delay = reply.sample ? this._intervalSeconds() : RETRY_SECONDS;
-            device.timer = this._setTimer(delay * 1000, () => {
-                device.timer = 0;
-                if (this._targets.includes(id)) {
-                    this._queue.add(id);
-                    this._pump();
-                }
-            });
+            this._schedule(id, device, delay * 1000);
             this._onChange(id);
             this._pump();
         });

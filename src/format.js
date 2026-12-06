@@ -50,7 +50,7 @@ export function formatRate(bytesPerSecond) {
             return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${unit}`;
         }
     }
-    return `${Math.round(bytesPerSecond)} B/s`;
+    return `${bytesPerSecond < 10 ? bytesPerSecond.toFixed(1) : Math.round(bytesPerSecond)} B/s`;
 }
 
 /** A percent without decimals, such as `66%`; `…` when unknown. */

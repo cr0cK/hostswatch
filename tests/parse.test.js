@@ -79,6 +79,17 @@ test('reads missing optional sections as null', () => {
     assert.equal(sample.bootId, null);
 });
 
+test('an uptime that is not a number is null', () => {
+    assert.equal(parseSample(replaceSection(FIXTURE, 'uptime', ['1oops 2'])).uptime, null);
+    assert.equal(parseSample(replaceSection(FIXTURE, 'uptime', [])).uptime, null);
+});
+
+test('keeps repeated spaces in a mount point', () => {
+    const rows = ['Filesystem Type 1024-blocks Used Available Capacity Mounted on',
+        '/dev/sdb1 ext4 1000 10 990 1% /mnt/My  Disk'];
+    assert.deepEqual(parseSample(replaceSection(FIXTURE, 'df', rows)).filesystems.map(f => f.mount), ['/mnt/My  Disk']);
+});
+
 test('a pressure file with only a some line has no full value', () => {
     const text = replaceSection(FIXTURE, 'pressure/memory', ['some avg10=1.00 avg60=0 avg300=0 total=1']);
     assert.deepEqual(parseSample(text).pressure, {some: 1, full: null});

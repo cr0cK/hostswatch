@@ -48,6 +48,13 @@ test('two samples give every rate over the device uptime', () => {
     assert.equal(rates.netTx, 100);
 });
 
+test('a sample without uptime gives no rate', () => {
+    const first = parseSample(FIXTURE);
+    const later2 = later(first, {uptime: first.uptime + 10});
+    assert.equal(computeRates({...first, uptime: null}, later2).netRx, null);
+    assert.equal(computeRates(first, {...later2, uptime: null}).cpu, null);
+});
+
 test('a reboot or a clock that did not move resets every rate', () => {
     const first = parseSample(FIXTURE);
     const rebooted = later(first, {uptime: first.uptime + 10, bootId: 'another'});

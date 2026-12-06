@@ -200,8 +200,11 @@ ext_reload
 start=$(date +%s.%N)
 wait_state "s.error !== null || s.sample !== null" 10
 elapsed=$(python3 -c "import sys; print(float(sys.argv[2]) - float(sys.argv[1]))" "$start" "$(date +%s.%N)")
-check "it settled by the time limit (${elapsed}s)" python3 -c "import sys; sys.exit(not float(sys.argv[1]) < 4.0)" "$elapsed"
-pkill -f 'sleep 60' 2>/dev/null || true
+holder=$(cat "$HOSTSWATCH_FAKE_DIR/local.holder" 2>/dev/null)
+check "a child holds the pipe" test -n "$holder"
+check "the error is timeout" test "$(shell_eval "$LOCAL.error?.short")" = timeout
+check "it settled at the time limit (${elapsed}s)" python3 -c "import sys; sys.exit(not 1.5 < float(sys.argv[1]) < 4.0)" "$elapsed"
+[[ -n $holder ]] && kill "$holder" 2>/dev/null
 
 begin "Overlap: samples of one device never overlap" 2
 fake_set local.sleep 3

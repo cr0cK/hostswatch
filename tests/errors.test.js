@@ -4,7 +4,15 @@ import {test} from 'node:test';
 import {sampleError} from '../src/errors.js';
 
 const base = {missing: false, spawnError: null, timedOut: false, exitCode: 0, stderr: ''};
-const error = changes => sampleError({...base, ...changes}, 'nas');
+const error = changes => sampleError({...base, ...changes}, 'nas', true);
+
+test('a local command gets no SSH row', () => {
+    const local = changes => sampleError({...base, ...changes}, 'atlas');
+    assert.deepEqual(local({exitCode: 255, stderr: 'cat: Permission denied'}), {short: 'error', long: 'cat: Permission denied'});
+    assert.deepEqual(local({exitCode: 255}), {short: 'error', long: 'Exited with 255.'});
+    assert.deepEqual(local({timedOut: true}), {short: 'timeout', long: 'No answer in 10 s.'});
+    assert.deepEqual(local({}), {short: 'bad output', long: 'Unexpected output: is this Linux?'});
+});
 
 test('the error table, in order', () => {
     assert.deepEqual(error({missing: true}), {short: 'no ssh', long: 'ssh is not installed.'});

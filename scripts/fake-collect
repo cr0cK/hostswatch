@@ -11,6 +11,7 @@ Files in $HOSTSWATCH_FAKE_DIR, all optional:
   <target>.sleep  seconds to sleep before answering
   <target>.fail   "<exit code> <stderr text>": print the text on stderr and exit with the code
   <target>.hold   when present, leave a background child holding stdout open for 60 s
+                  (its pid goes in <target>.holder, so a test can kill only that one)
   <target>.bad    when present, print output that is not a sample
   calls.log       one JSON line per call: {"key": <target>, "args": [...]}
   <target>.state  the call count, kept by the fake
@@ -64,7 +65,9 @@ def main():
         time.sleep(float(open(path('.sleep')).read().strip() or 0))
     if os.path.exists(path('.hold')):
         # A child that keeps the inherited stdout open after this process exits.
-        subprocess.Popen(['sleep', '60'], stdout=sys.stdout, stderr=sys.stderr, start_new_session=True)
+        child = subprocess.Popen(['sleep', '60'], stdout=sys.stdout, stderr=sys.stderr, start_new_session=True)
+        with open(path('.holder'), 'w') as holder:
+            holder.write(str(child.pid))
     if os.path.exists(path('.fail')):
         code, _, text = open(path('.fail')).read().strip().partition(' ')
         sys.stderr.write(text + '\n')

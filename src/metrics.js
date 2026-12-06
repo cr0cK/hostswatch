@@ -63,8 +63,10 @@ export function computeRates(previous, current) {
         return none;
     if (previous.bootId !== current.bootId)
         return none;
+    if (!Number.isFinite(previous.uptime) || !Number.isFinite(current.uptime))
+        return none;
     const seconds = current.uptime - previous.uptime;
-    if (!Number.isFinite(seconds) || !(seconds > 0))
+    if (!(seconds > 0))
         return none;
     const disk = sumDeltas(previous.disks, current.disks, ['read', 'written'], seconds);
     const net = sumDeltas(previous.network, current.network, ['rx', 'tx'], seconds);

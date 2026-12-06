@@ -19,10 +19,10 @@ function harness({interval = 5} = {}) {
             h.pending.push(call);
             return {
                 result,
+                // Like a process that finishes anyway: the test can still deliver its reply late.
                 kill: () => {
                     h.killed.push(id);
                     h.pending = h.pending.filter(p => p !== call);
-                    resolve({error: {short: 'killed', long: 'killed'}});
                 },
             };
         },
@@ -150,11 +150,56 @@ test('a reply after forget or destroy changes nothing', async () => {
 
     const other = harness();
     other.sampler.setTargets(['local']);
+    const late = other.pending[0];
     other.sampler.destroy();
     assert.deepEqual(other.killed, ['local']);
+    late.resolve({sample: SAMPLE});
     await new Promise(r => setImmediate(r));
     assert.equal(other.timers.size, 0);
     assert.equal(other.sampler.state('local').sample, null);
+});
+
+test('a reply of a replaced sample changes neither state nor timers', async () => {
+    const h = harness();
+    h.sampler.setTargets(['local']);
+    const old = h.pending[0];
+    h.sampler.setTargets([]);
+    h.sampler.forget('local');
+    h.sampler.setTargets(['local']);
+    old.resolve({error: {short: 'old', long: 'old'}});
+    await new Promise(r => setImmediate(r));
+    assert.equal(h.sampler.state('local').error, null);
+    assert.equal(h.timers.size, 0);
+    assert.ok(h.sampler.state('local').sampling);
+});
+
+test('destroy removes a pending retry timer', async () => {
+    const h = harness();
+    h.sampler.setTargets(['local']);
+    await h.finish('local', {error: {short: 'x', long: 'x'}});
+    assert.equal(h.timers.size, 1);
+    h.sampler.destroy();
+    assert.equal(h.timers.size, 0);
+});
+
+test('a device that becomes a target again waits for its next due time', async () => {
+    const h = harness();
+    h.sampler.setTargets(['local']);
+    await h.finish('local');
+    h.sampler.setTargets([]);
+    await h.advance(1);
+    h.sampler.setTargets(['local']);
+    assert.equal(h.calls.length, 1, 'not sampled again before the interval');
+    await h.advance(4);
+    assert.equal(h.calls.length, 2, 'sampled when the interval is up');
+
+    await h.finish('local', {error: {short: 'x', long: 'x'}});
+    h.sampler.setTargets([]);
+    await h.advance(10);
+    h.sampler.setTargets(['local']);
+    assert.equal(h.calls.length, 2, 'a failed device waits for the retry');
+    await h.advance(RETRY_SECONDS - 10);
+    assert.equal(h.calls.length, 3);
 });
 
 test('rates come from two consecutive successful samples', async () => {

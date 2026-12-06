@@ -7,10 +7,11 @@ function lastLine(text) {
 
 /**
  * The error of a failed sample, from the command's result: {missing, spawnError, timedOut,
- * exitCode, stderr, unparsable}. `name` is the device name, for the texts that cite it. The
- * first rule that matches wins, in the order of the spec's Errors table.
+ * exitCode, stderr}. `name` is the device name, for the texts that cite it, and `remote` true for
+ * an SSH sample: only those get the SSH rows. The first rule that matches wins, in the order of
+ * the spec's Errors table.
  */
-export function sampleError(result, name) {
+export function sampleError(result, name, remote = false) {
     const stderr = result.stderr ?? '';
     if (result.missing)
         return {short: 'no ssh', long: 'ssh is not installed.'};
@@ -18,6 +19,8 @@ export function sampleError(result, name) {
         return {short: 'error', long: `Could not start: ${result.spawnError}.`};
     if (result.timedOut)
         return {short: 'timeout', long: 'No answer in 10 s.'};
+    if (result.exitCode !== 0 && !remote)
+        return {short: 'error', long: lastLine(stderr) ?? `Exited with ${result.exitCode}.`};
     if (result.exitCode !== 0) {
         if (stderr.includes('REMOTE HOST IDENTIFICATION HAS CHANGED')) {
             return {

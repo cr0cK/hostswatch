@@ -39,7 +39,7 @@ export default class HostswatchPreferences extends ExtensionPreferences {
         const topBar = new Adw.PreferencesGroup({title: 'Top bar'});
         const showThis = new Adw.SwitchRow({
             title: 'Show this device',
-            subtitle: 'A chip for this device, before the pinned ones.',
+            subtitle: 'A chip for this device in the top bar.',
         });
         settings.bind('show-this-device', showThis, 'active', Gio.SettingsBindFlags.DEFAULT);
         topBar.add(showThis);
