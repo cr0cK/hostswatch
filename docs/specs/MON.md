@@ -48,7 +48,8 @@ and the preferences window; open it in a browser. Where it and the rules disagre
   is forgotten, and the menu shows the status line of Menu. This device is then named by the
   first label of the local host name.
 - A `Peer` entry without an `ID` string is ignored. A missing `OS` reads as empty, a missing
-  `Online` as offline, and a missing `LastSeen` as unknown.
+  `Online` as offline, and a missing `LastSeen` as unknown. A `Peer` with a `Location` object is a
+  relay of a VPN provider (Mullvad), not a device of the tailnet: it is not listed.
 - A device is **watchable** when it is this device, or when it is online, its `OS` is `linux`,
   its name is a valid SSH target (see Device names), and it is not shared in from another tailnet.
   Only watchable devices are sampled. A device is **shared in** when its `ShareeNode` is true, or
@@ -71,14 +72,17 @@ and the preferences window; open it in a browser. Where it and the rules disagre
   `-T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2
   -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o PermitLocalCommand=no
   -o UpdateHostKeys=no -o ControlMaster=auto -o ControlPath=<runtime>/hostswatch/%C
-  -o ControlPersist=60`. The `exec sh -c` wrapper makes the script run in `sh` whatever the
+  -o ControlPersist=120`. The `exec sh -c` wrapper makes the script run in `sh` whatever the
   remote login shell is, as long as that shell accepts a `-c` command. Every other SSH setting,
   such as the user, the key, the port, or a `HostName`, comes from the user's `~/.ssh/config`.
 - `<runtime>` is the user runtime directory (`GLib.get_user_runtime_dir()`). Hostswatch creates
   `<runtime>/hostswatch` with mode 0700 when the extension is enabled; when it cannot, the
   `ControlMaster`, `ControlPath`, and `ControlPersist` options are left out and each sample logs in
   anew. The persistent connection means one SSH login per device for as long as it is sampled,
-  not one per sample; it closes 60 seconds after the device's last sample.
+  not one per sample; it closes 2 minutes after the device's last sample, so it outlives the
+  longest refresh interval. After a sample of another device times out or exits with 255,
+  Hostswatch closes that device's shared connection (`ssh -O exit`), so a connection left dead by
+  a suspend or a network change does not fail the retry too.
 - The devices sampled are:
   - this device, when the top bar shows it or the menu is open;
   - every pinned watchable device, always;
@@ -87,8 +91,12 @@ and the preferences window; open it in a browser. Where it and the rules disagre
   interval** (see Preferences, 5 seconds by default) after the previous one ended, or 30 seconds
   after a failed one. A new interval applies to the next sample scheduled after the change.
 - At most 4 samples run at once across all devices. A sample that is due while 4 run waits, and
-  waiting samples start in the order of the menu's device list (this device, then the pinned
-  devices, then the others).
+  the one that has waited longest starts first; samples that become due together start in the
+  order of the menu's device list (this device, then the pinned devices, then the others), so a
+  device whose samples keep failing never starves the others.
+- A device that stops being sampled and becomes sampled again (the menu reopens) is sampled when
+  its next sample is due: one interval after its last success, 30 seconds after its last failure,
+  at once when it has none.
 - A device that stops being sampled has its running sample killed and its timer removed; it keeps
   its last values. A killed sample is not a failure.
 - Opening the menu starts a sample at once for every watchable device that has no sample running
@@ -100,7 +108,7 @@ and the preferences window; open it in a browser. Where it and the rules disagre
   not its process has exited and its pipes closed: the process is killed and its reply, if one
   comes later, is ignored. The device then keeps its last values, marked stale, with the error of
   Errors.
-- A device that goes offline, leaves the list, or stops being watchable forgets its values, its
+- A device that goes offline, leaves the list, stops being watchable, or changes its name forgets its values, its
   error, and its rate baselines, and a sample of it still running is killed and its reply
   ignored.
 
@@ -109,7 +117,8 @@ and the preferences window; open it in a browser. Where it and the rules disagre
 All values come from one sample, except rates, which compare two consecutive successful samples
 of the same device. With one successful sample, every rate shows `…`. The elapsed time of a rate
 is the difference between the two samples' `/proc/uptime` first fields, so it is the device's own
-clock.
+clock. Over more than 2 minutes (the menu stayed closed, the device slept), there is no rate: the
+average would not be a current value.
 
 - A different `boot_id` (`/proc/sys/kernel/random/boot_id`), or an elapsed time that is not above
   zero, resets every rate baseline of the device: its rates show `…` until the next sample.
@@ -138,6 +147,8 @@ clock.
     `warning`;
   - pressure `some avg10` ≥ **Pressure critical** → `critical`, else ≥ **Pressure warning** →
     `warning`.
+- The values compared are the values shown: memory rounded to a whole percent, pressure to one
+  decimal, so a chip that reads `90%` is critical at a 90 % threshold.
 - The thresholds are preferences (see Preferences): 80 %, 90 %, 10 %, and 40 % by default.
 - The level is computed from the latest values, stale or not. A device with no values has none.
 - Only memory and pressure set the level: CPU, disk, and network never color anything.
@@ -155,7 +166,7 @@ clock.
 
 - Hostswatch adds one button to the right of the top bar, left of the system indicators. It holds
   one **chip** per device shown: this device first, when **Show this device** is on, then the
-  pinned devices in pin order, at most 5 (see Pinning), so the top bar never overflows. A pinned
+  pinned devices in pin order, at most 5 (see Pinning). A pinned
   device that is not in the device list (it left the tailnet, or `tailscale` fails) still shows
   its chip, with the name stored at pin time and `—`.
 - A chip is, left to right: a vertical **gauge** (6 by 16 px, a track filled from the bottom to
@@ -167,10 +178,16 @@ clock.
   against what it is drawn on, stale or not. A chip with no values shows an empty gauge
   and `…` while its first sample runs, `—` after a failed one, `off` when the device is offline,
   and `—` when it is not watchable.
+- The chips that do not fit the room left of the system indicators (the right half of the top
+  bar, less the other indicators) fold, from the last, into one `+N` chip, N being their number.
+  It takes the worst level among them: amber for a warning, the red pill for a critical, so a
+  machine about to fall is never hidden. The first chip always shows. The fit is recomputed when
+  the chips, the screen, the clock, or the other indicators change size.
 - With no chip to show (this device hidden, nothing pinned), the button shows the Hostswatch
   symbolic icon instead, so the menu stays reachable.
 - Clicking a chip opens the menu with that device expanded: when the menu opens, the chip under
-  the pointer, if any, names the device. Opening the menu from the keyboard, by touch, on the
+  the pointer, if any, names the device, but only when a pointer button opened it (the Shell's
+  current event is a button press or release). Opening the menu from the keyboard, by touch, on the
   icon, or between chips opens it as it was last left. A chip whose device is not in the device
   list opens the menu as it was last left.
 
@@ -195,8 +212,8 @@ A device row shows:
   by level) and the memory used and total, such as `41.2 / 62.0 GiB`; when the last sample failed:
   the error's short text (see Errors) in amber, in place of the values; with no values and no
   error: `…`; for an online device that is not
-  watchable: `shared device` when shared in, else its `OS`, or `no SSH name` for an invalid
-  name; offline: `last seen <relative time>`.
+  watchable: `shared device` when shared in, else its `OS` (`unknown OS` when missing), or
+  `no SSH name` for an invalid name; offline: `last seen <relative time>`.
 
 Activating a row expands it below itself, and collapses any other; activating the expanded row
 collapses it. The menu stays open. A refresh updates the rows in place: the expanded row stays
@@ -227,7 +244,7 @@ action. An unwatchable device's details hold only the pin action.
   first`. The menu
   stays open and the top bar updates at once.
 - Pins are stored as `(ID, name)` pairs; the stored name is refreshed when the list shows a new
-  name for the ID.
+  name for the ID. A stored value edited elsewhere is read with each ID once, the first 5 only.
 - Unpinned devices are no longer sampled once the menu closes.
 
 ## Errors
@@ -274,7 +291,7 @@ An Adwaita preferences window with one page; every change applies at once.
 
 - Enabling starts the device list read and the samples the top bar needs.
 - Disabling kills every running command, removes every timer and signal connection, and destroys
-  the button. The SSH connections it opened close on their own within 60 seconds
+  the button. The SSH connections it opened close on their own within 2 minutes
   (`ControlPersist`).
 - A reply that arrives after a disable, even after a new enable, changes nothing.
 - A preference change applies at once: the interval from each device's next sample, thresholds
@@ -423,7 +440,8 @@ row), Preferences (Pinned devices, `pinned-devices`).
   line, and the Pinned devices group. Calls counted: no SSH call for an unpinned device while the
   menu is closed; one sample in flight per device; a failed device is sampled again after 30 s,
   not 5 s; pin and unpin from the menu change `pinned-devices` and the chips at once; clicking a
-  chip opens the menu with that device expanded.
+  chip opens the menu with that device expanded; at 1280 px, 6 chips fold the last ones into
+  `+N`, red when one of them is critical.
 - A real run between two tailnet machines, each watching the other, shows both chips with values
   that match `free -b` on each, and a device whose SSH is closed shows its error; screenshots
   stay out of the repository.
