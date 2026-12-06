@@ -129,8 +129,9 @@ shell_start() {
 # edge of the screen. Doing it before any menu opens matters, since a device that appears while
 # a menu is open closes it.
 pointer_create() {
-    shell_eval "globalThis.__pointer = Clutter.get_default_backend().get_default_seat()
-        .create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE); 'ok'" >/dev/null
+    # Clutter.get_default_backend() is gone from Shell 51: the stage's context has the backend.
+    shell_eval "globalThis.__pointer = (global.stage.context?.get_backend?.() ?? Clutter.get_default_backend())
+        .get_default_seat().create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE); 'ok'" >/dev/null
     local _
     for _ in 1 2; do
         shell_eval "globalThis.__pointer.notify_absolute_motion(GLib.get_monotonic_time(), 640, 400); 'ok'" >/dev/null

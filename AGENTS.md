@@ -73,6 +73,8 @@ every user-visible behavior you add, and look at the screenshots. The recipe, if
   plain `pgrep -f` also matches the checking shell and processes left by an earlier run.
 - GNOME Shell caches extension modules. After editing code, restart the headless shell (the script
   packs and boots a new one each run); disabling and re-enabling keeps running the old code.
+- `Clutter.get_default_backend()` is gone from Shell 51: the virtual pointer comes from
+  `global.stage.context.get_backend().get_default_seat()` (`pointer_create`).
 - Look at the screenshots, and grep the shell log for `JS ERROR` and `JS WARNING`.
 
 `scripts/sandbox.sh` uses the mutter devkit instead. Do not pass `--virtual-monitor` there: the
