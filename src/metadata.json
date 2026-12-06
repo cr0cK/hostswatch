@@ -1,7 +1,7 @@
 {
   "uuid": "hostswatch@cr0ck.github.io",
   "name": "Hostswatch",
-  "description": "Keep the memory of this machine in sight from the top bar: CPU, memory, disk, and network, with a chip that turns amber, then red, before memory pressure takes it down.",
+  "description": "Keep the memory of your machines in sight from the top bar: CPU, memory, disk, and network of this device and of the Linux devices of your Tailscale network, read over SSH with nothing to install on them. A chip turns amber, then red, before memory pressure takes a machine down.",
   "shell-version": [
     "49",
     "50",

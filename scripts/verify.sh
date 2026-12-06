@@ -22,7 +22,7 @@ begin() {
     echo
     echo "== $1"
     fake_reset
-    for key in show-this-device memory-warning memory-critical pressure-warning pressure-critical; do
+    for key in show-this-device memory-warning memory-critical pressure-warning pressure-critical pinned-devices; do
         gsettings reset "$HL_SCHEMA" "$key"
     done
     gsettings set "$HL_SCHEMA" refresh-interval "${2:-60}"
@@ -284,6 +284,195 @@ gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Scree
 gsettings set "$HL_SCHEMA" memory-warning 95
 sleep 1
 check "a warning at or above the critical raises the critical" test "$(gsettings get "$HL_SCHEMA" memory-critical)" = 96
+shell_eval "$PREFS.delete(global.get_current_time()); 'ok'" >/dev/null
+sleep 1
+
+# --- Tailnet devices (MON-P2) -----------------------------------------------------------------
+STATE="$HL_EXT._sampler.state"
+ENTRY="$HL_EXT._entries.get"
+pins_ids() {
+    gsettings get "$HL_SCHEMA" pinned-devices
+}
+row_value() {
+    shell_eval "$ENTRY('$1').row.valueLabel.text"
+}
+expand() {
+    shell_eval "$HL_EXT._expanded = '$1'; $HL_EXT._render(); 'ok'" >/dev/null
+    sleep 0.3
+}
+
+begin "Devices: the menu lists the tailnet in its order, with each row kind" 2
+gsettings reset "$HL_SCHEMA" pinned-devices
+ext_reload
+menu_open
+wait_for "$STATE('nDEV2').sample !== null && $STATE('nDEV1').sample !== null" 20
+names=$(shell_eval "$HL_EXT._devices().map(d => d.name).join(',')")
+check "the order is this device, watchable, online, offline ($names)" \
+    test "$names" = "atlas,agent-01,build-box,nas,my mac,pixel,old-laptop"
+check "a watchable device shows its memory" test "$(row_value nDEV2)" = "13.4 / 32.0 GiB"
+check "a phone shows its OS" test "$(row_value nDEV4)" = android
+check "a name that is not an SSH target says so" test "$(row_value nDEV6)" = "no SSH name"
+check "an offline device shows when it was last seen" bash -c "[[ '$(row_value nDEV5)' == 'last seen '* ]]"
+check "no status line" test "$(shell_eval "$HL_EXT._statusItem.visible")" = false
+args=$(python3 -c '
+import json, sys
+for line in open(sys.argv[1]):
+    call = json.loads(line)
+    if call["key"] == "nas":
+        print(json.dumps(call["args"])); break
+' "$HOSTSWATCH_FAKE_DIR/calls.log")
+for option in '"BatchMode=yes"' '"ControlMaster=auto"' '"ClearAllForwardings=yes"' '"PermitLocalCommand=no"' '"nas", "exec sh -c '"'"; do
+    check "ssh gets $option" grep -qF -- "$option" <<<"$args"
+done
+check "no call for the phone, the offline device, or the invalid name" \
+    test "$(fake_count pixel)$(fake_count old-laptop)$(fake_count 'my mac')" = 000
+pointer_park
+menu_shot "$SHOTS/menu-devices.png"
+menu_close
+sleep 1
+before=$(fake_count nas)
+sleep 6
+check "an unpinned device is not sampled while the menu is closed" test "$(fake_count nas)" = "$before"
+
+begin "Pinning: pin from the menu, the chip appears; unpin, it goes" 2
+gsettings reset "$HL_SCHEMA" pinned-devices
+ext_reload
+menu_open
+wait_for "$STATE('nDEV2').sample !== null" 20
+expand nDEV2
+check "the pin action reads Pin to top bar" test "$(shell_eval "$ENTRY('nDEV2').pin.label.text")" = "Pin to top bar"
+pointer_click "$ENTRY('nDEV2').pin"
+sleep 0.5
+check "pinning stores the device" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+check "the menu stays open" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = true
+check "a chip shows for it" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = true
+check "the action now reads Unpin from top bar" test "$(shell_eval "$ENTRY('nDEV2').pin.label.text")" = "Unpin from top bar"
+pointer_click "$ENTRY('nDEV2').pin"
+sleep 0.5
+check "unpinning removes it" test "$(pins_ids)" = "@a(ss) []"
+check "and its chip" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = false
+menu_close
+
+begin "Pinned chips: two pinned devices, one critical, sampled with the menu closed" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nDEV2', 'nas')]"
+fake_values agent-01 '{"memTotalGiB": 64, "memUsedPct": 95, "psiSome": 12.4, "psiFull": 3.1}'
+fake_values nas '{"memTotalGiB": 16, "memUsedPct": 35}'
+ext_reload
+wait_for "$HL_EXT._chips.get('nDEV1')?.value.text === '95%' && $HL_EXT._chips.get('nDEV2')?.value.text === '35%'" 20
+check "the chips are this device, then the pins in order" \
+    test "$(shell_eval "$HL_EXT._chipBox.get_children().map(c => c.get_children()[1].text).join(',')")" = "atlas,agent-01,nas"
+check "agent-01 is critical" test "$(level_of "$HL_EXT._chips.get('nDEV1').actor")" = critical
+before=$(fake_count nas)
+sleep 5
+check "a pinned device is sampled with the menu closed" test "$(fake_count nas)" -gt "$before"
+panel_strip "$SHOTS/panel-pinned.png"
+pointer_click "$HL_EXT._chips.get('nDEV1').actor"
+wait_for "$HL_EXT._indicator.menu.isOpen"
+sleep 0.5
+check "clicking agent-01's chip expands agent-01" test "$(shell_eval "$HL_EXT._expanded")" = nDEV1
+pointer_park
+menu_shot "$SHOTS/menu-pinned-critical.png"
+menu_close
+
+begin "Errors: each SSH failure shows its short and long text" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas')]"
+ext_reload
+wait_state_of() {
+    wait_for "(s => $2)($STATE('$1'))" "${3:-20}"
+}
+for case in \
+    "255 user@nas: Permission denied (publickey).|SSH refused|SSH login refused: no key was accepted." \
+    "255 Host key verification failed.|host key|Unknown host key: connect once with ssh nas in a terminal." \
+    "255 @ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @|host key|The host key of nas changed: check the device before you trust it again." \
+    "255 ssh: Could not resolve hostname nas: Name or service not known|no DNS|nas does not resolve." \
+    "255 ssh: connect to host nas port 22: Connection refused|SSH error|ssh: connect to host nas port 22: Connection refused" \
+    "1 sh: 1: df: not found|error|sh: 1: df: not found"; do
+    IFS='|' read -r fail short long <<<"$case"
+    fake_set nas.fail "$fail"
+    ext_reload
+    wait_state_of nDEV2 "s.error !== null"
+    check "'${fail:0:40}…' reads $short on the row" test "$(row_value nDEV2)" = "$short"
+    check "and $long in the details" test "$(shell_eval "$STATE('nDEV2').error.long")" = "$long"
+done
+menu_open
+expand nDEV2
+pointer_park
+menu_shot "$SHOTS/menu-ssh-error.png"
+menu_close
+panel_strip "$SHOTS/panel-ssh-error.png"
+before=$(fake_count nas)
+sleep 8
+check "a failed device is not sampled again before 30 s" test "$(fake_count nas)" = "$before"
+
+begin "Timeout: a device that never answers is settled at the time limit, the others go on" 2
+shell_eval "GLib.setenv('HOSTSWATCH_TIMEOUT_SECONDS', '3', true); 'ok'" >/dev/null
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas'), ('nDEV1', 'agent-01')]"
+fake_set nas.sleep 30
+ext_reload
+sleep 2.5
+check "agent-01 has values while nas is still sampling" test "$(shell_eval "$STATE('nDEV1').sample !== null && $STATE('nDEV2').sample === null")" = true
+wait_state_of nDEV2 "s.error !== null" 10
+check "nas reads timeout" test "$(row_value nDEV2)" = timeout
+
+begin "Offline: a pinned device that goes offline reads off and forgets its values" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas')]"
+ext_reload
+wait_for "$HL_EXT._chips.get('nDEV2')?.value.text === '42%'" 20
+fake_status "d['Peer']['k2']['Online'] = False"
+menu_open
+sleep 1.5
+menu_close
+check "the chip reads off" test "$(shell_eval "$HL_EXT._chips.get('nDEV2').value.text")" = off
+check "its values are forgotten" test "$(shell_eval "$STATE('nDEV2').sample")" = null
+
+begin "Tailscale unavailable: the status line, this device only, pinned chips kept" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas')]"
+fake_set tailscale.fail "1 failed to connect to local tailscaled"
+ext_reload
+menu_open
+sleep 1.5
+check "the status line gives the reason" \
+    test "$(shell_eval "$HL_EXT._statusLabel.text")" = "Tailscale unavailable: failed to connect to local tailscaled"
+check "the list holds this device only" test "$(shell_eval "$HL_EXT._devices().length")" = 1
+check "this device is named by the host name" test "$(shell_eval "$HL_EXT._devices()[0].name")" = atlas
+check "the pinned chip stays, with its stored name and —" \
+    test "$(shell_eval "$HL_EXT._chips.get('nDEV2').name.text + ' ' + $HL_EXT._chips.get('nDEV2').value.text")" = "nas —"
+pointer_park
+menu_shot "$SHOTS/menu-tailscale-down.png"
+menu_close
+fake_unset tailscale.fail
+fake_status "d['BackendState'] = 'Stopped'"
+menu_open
+sleep 1.5
+check "a stopped backend reads Tailscale is Stopped" \
+    test "$(shell_eval "$HL_EXT._statusLabel.text")" = "Tailscale unavailable: Tailscale is Stopped"
+menu_close
+
+begin "Pins: five pinned devices fill the top bar" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nDEV2', 'nas'), ('nX1', 'gone-1'), ('nX2', 'gone-2'), ('nX3', 'gone-3')]"
+ext_reload
+menu_open
+expand nDEV3
+check "the pin action reads Top bar full" \
+    test "$(shell_eval "$ENTRY('nDEV3').pin.label.text")" = "Top bar full: unpin a device first"
+check "and is insensitive" test "$(shell_eval "$ENTRY('nDEV3').pin.reactive")" = false
+check "six chips show" test "$(shell_eval "$HL_EXT._chipBox.get_n_children()")" = 6
+pointer_park
+menu_shot "$SHOTS/menu-pins-full.png"
+menu_close
+panel_strip "$SHOTS/panel-pins-full.png"
+
+begin "Preferences: the pinned devices group lists the pins and unpins"
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nDEV2', 'nas')]"
+gnome-extensions prefs "$HL_UUID" >/dev/null 2>&1 &
+wait_for "!!$PREFS" 90
+shell_eval "$PREFS.activate(global.get_current_time()); 'ok'" >/dev/null
+sleep 1.5
+# Scroll the page to its end, where the pinned devices group is.
+read -r px py pw ph <<<"$(shell_eval "(r => [r.x, r.y, r.width, r.height].join(' '))($PREFS.get_frame_rect())")"
+pointer_scroll_at $((px + pw / 2)) $((py + ph / 2)) 15
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Screenshot \
+    --method org.gnome.Shell.Screenshot.ScreenshotWindow true false false "$SHOTS/prefs-pinned.png" >/dev/null
 shell_eval "$PREFS.delete(global.get_current_time()); 'ok'" >/dev/null
 sleep 1
 

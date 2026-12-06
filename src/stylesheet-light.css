@@ -126,3 +126,14 @@
   color: #9c6e03;
   padding-top: 4px;
 }
+
+/* The status line when Tailscale is unavailable, and the pin action under an expanded device. */
+.hostswatch-status {
+  font-size: 0.9em;
+}
+.hostswatch-pin {
+  padding-left: 2.2em;
+}
+.hostswatch-pin-icon {
+  icon-size: 12px;
+}

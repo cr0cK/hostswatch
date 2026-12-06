@@ -55,6 +55,11 @@ if ((FAKE)); then
     mkdir -p "$FAKE_DIR"
     export HOSTSWATCH_FAKE_DIR=$FAKE_DIR
     export HOSTSWATCH_LOCAL_COMMAND=$ROOT/scripts/fake-collect HOSTSWATCH_LOCAL_NAME=atlas
+    mkdir -p "$SANDBOX/bin"
+    ln -sf "$ROOT/scripts/fake-collect" "$SANDBOX/bin/ssh"
+    ln -sf "$ROOT/scripts/fake-tailscale" "$SANDBOX/bin/tailscale"
+    [[ -e $FAKE_DIR/status.json ]] || cp "$ROOT/tests/fixtures/status.json" "$FAKE_DIR/status.json"
+    export PATH=$SANDBOX/bin:$PATH
     echo "Fake samples: values in $FAKE_DIR (see scripts/fake-collect)"
 fi
 
