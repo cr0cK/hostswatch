@@ -49,8 +49,11 @@ and the preferences window; open it in a browser. Where it and the rules disagre
   first label of the local host name.
 - A `Peer` entry without an `ID` string is ignored. A missing `OS` reads as empty, a missing
   `Online` as offline, and a missing `LastSeen` as unknown.
-- A device is **watchable** when it is this device, or when it is online, its `OS` is `linux`, and
-  its name is a valid SSH target (see Device names). Only watchable devices are sampled.
+- A device is **watchable** when it is this device, or when it is online, its `OS` is `linux`,
+  its name is a valid SSH target (see Device names), and it is not shared in from another tailnet.
+  Only watchable devices are sampled. A device is **shared in** when its `ShareeNode` is true, or
+  when its `DNSName` has a domain other than the one of `Self`'s `DNSName`: it belongs to someone
+  else, and Hostswatch never logs into it.
 
 ## Device names
 
@@ -192,7 +195,8 @@ A device row shows:
   by level) and the memory used and total, such as `41.2 / 62.0 GiB`; when the last sample failed:
   the error's short text (see Errors) in amber, in place of the values; with no values and no
   error: `…`; for an online device that is not
-  watchable: its `OS`, or `no SSH name` for an invalid name; offline: `last seen <relative time>`.
+  watchable: `shared device` when shared in, else its `OS`, or `no SSH name` for an invalid
+  name; offline: `last seen <relative time>`.
 
 Activating a row expands it below itself, and collapses any other; activating the expanded row
 collapses it. The menu stays open. A refresh updates the rows in place: the expanded row stays
@@ -209,7 +213,7 @@ The expanded details of a watchable device, each line in this order:
    `412 of 952 GiB`, then `I/O ↓ 1.2 MB/s read · ↑ 300 kB/s write`.
 6. **Network** `↓ 1.2 MB/s · ↑ 300 kB/s`.
 7. When the last sample failed: the error's long text, then `Updated <relative time> ago` when
-   stale values are shown. Stale values in the details are at 60 % opacity.
+   stale values are shown (`Updated just now` under a minute). Stale values in the details are at 60 % opacity.
 8. The pin action (see Pinning), except on this device's row.
 
 Before the first sample of a watchable device ends, the details show `Sampling…` and the pin
@@ -229,7 +233,8 @@ action. An unwatchable device's details hold only the pin action.
 ## Errors
 
 The short text goes on the row and the long text in the details. The first rule that matches
-wins.
+wins. The SSH rows (from `host key` to `SSH error`) apply to remote samples only: a local sample
+that exits with any code other than 0 reads `error`.
 
 | When | Short | Long |
 |---|---|---|
@@ -365,7 +370,8 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
   (greenlight met it with `gh`). Make
   the time limit overridable by `HOSTSWATCH_TIMEOUT_SECONDS` for the tests, and the local command
   by `HOSTSWATCH_LOCAL_COMMAND` (an executable run instead of `sh`, with the same arguments), which
-  the headless scripts point at `scripts/fake-collect`.
+  the headless scripts point at `scripts/fake-collect`; and this device's name by
+  `HOSTSWATCH_LOCAL_NAME`, so headless screenshots never show a real host name.
 - **Pure modules** (no `gi://` import), tested by `node --test`: `parse.js` (script output to a
   sample), `metrics.js` (rates from two samples), `levels.js`, `format.js`, `errors.js`,
   `devices.js` (MON-P2). The GNOME side: `extension.js` (button, chips, menu), `sampler.js` (one
