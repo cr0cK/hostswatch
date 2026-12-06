@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Stand-in for the collection command, for tests, the sandbox, and screenshots.
+
+Called in place of `sh` (HOSTSWATCH_LOCAL_COMMAND) as `fake-collect -c <script>`, it answers for
+the target `local`. Called as `ssh <options> <name> <command>` (when linked as `ssh`), it answers
+for the target <name>. It never runs the script: it prints a synthetic sample built from
+$HOSTSWATCH_FAKE_DIR/<target>.json, whose counters grow on each call so rates read as set.
+
+Files in $HOSTSWATCH_FAKE_DIR, all optional:
+  <target>.json   the device's values; keys and defaults are in DEFAULTS below
+  <target>.sleep  seconds to sleep before answering
+  <target>.fail   "<exit code> <stderr text>": print the text on stderr and exit with the code
+  <target>.hold   when present, leave a background child holding stdout open for 60 s
+  <target>.bad    when present, print output that is not a sample
+  calls.log       one JSON line per call: {"key": <target>, "args": [...]}
+  <target>.state  the call count, kept by the fake
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+GIB = 1024 ** 3
+DEFAULTS = {
+    'memTotalGiB': 32,
+    'memUsedPct': 42,
+    'swapTotalGiB': 8,
+    'swapUsedGiB': 0.5,
+    'psiSome': 0.0,
+    'psiFull': 0.0,
+    'cpuPct': 12,
+    'cpus': 8,
+    'load': [0.8, 0.6, 0.5],
+    'diskRead': 1_200_000,
+    'diskWrite': 300_000,
+    'netRx': 2_400_000,
+    'netTx': 180_000,
+    'interval': 5,
+    'bootId': '00000000-0000-4000-8000-000000000001',
+    'filesystems': [
+        ['/dev/nvme0n1p3', '/', 952, 412],
+        ['/dev/nvme0n1p3', '/home', 952, 412],
+        ['/dev/nvme0n1p2', '/boot', 1, 0.3],
+    ],
+}
+
+
+def main():
+    directory = os.environ.get('HOSTSWATCH_FAKE_DIR', '.')
+    args = sys.argv[1:]
+    if os.path.basename(sys.argv[0]) == 'ssh':
+        # ssh <options> <name> <command>: the name is the last argument but one.
+        target = args[-2] if len(args) >= 2 else 'unknown'
+    else:
+        target = 'local'
+    path = lambda suffix: os.path.join(directory, target + suffix)
+
+    with open(os.path.join(directory, 'calls.log'), 'a') as log:
+        log.write(json.dumps({'key': target, 'args': args}) + '\n')
+
+    if os.path.exists(path('.sleep')):
+        time.sleep(float(open(path('.sleep')).read().strip() or 0))
+    if os.path.exists(path('.hold')):
+        # A child that keeps the inherited stdout open after this process exits.
+        subprocess.Popen(['sleep', '60'], stdout=sys.stdout, stderr=sys.stderr, start_new_session=True)
+    if os.path.exists(path('.fail')):
+        code, _, text = open(path('.fail')).read().strip().partition(' ')
+        sys.stderr.write(text + '\n')
+        sys.exit(int(code))
+    if os.path.exists(path('.bad')):
+        print('this is not a sample')
+        return
+
+    values = dict(DEFAULTS)
+    if os.path.exists(path('.json')):
+        values.update(json.load(open(path('.json'))))
+    count = 0
+    if os.path.exists(path('.state')):
+        count = int(open(path('.state')).read().strip() or 0)
+    with open(path('.state'), 'w') as state:
+        state.write(str(count + 1))
+    print(sample(values, count), end='')
+
+
+def sample(v, n):
+    elapsed = v['interval'] * n
+    uptime = 86400 + elapsed
+    total = int(v['memTotalGiB'] * GIB)
+    available = int(total * (1 - v['memUsedPct'] / 100))
+    swap_total = int(v['swapTotalGiB'] * GIB)
+    swap_free = max(0, swap_total - int(v['swapUsedGiB'] * GIB))
+    # 100 ticks per second and CPU, split so the usage reads cpuPct.
+    ticks = 100 * v['cpus'] * elapsed
+    busy = int(ticks * v['cpuPct'] / 100)
+    base = 1_000_000
+    stat = ['cpu  %d 0 %d %d 0 0 0 0 0 0' % (base + busy // 2, base + busy - busy // 2,
+                                            base + ticks - busy)]
+    stat += ['cpu%d 0 0 0 0 0 0 0 0 0 0' % i for i in range(v['cpus'])]
+    sectors_read = (10_000_000 + int(v['diskRead'] * elapsed)) // 512
+    sectors_written = (5_000_000 + int(v['diskWrite'] * elapsed)) // 512
+    rx = 10_000_000 + int(v['netRx'] * elapsed)
+    tx = 3_000_000 + int(v['netTx'] * elapsed)
+    lines = ['@@uptime', '%.2f %.2f' % (uptime, uptime * 4)]
+    lines += ['@@stat'] + stat
+    lines += ['@@meminfo', 'MemTotal: %d kB' % (total // 1024), 'MemFree: 1000 kB',
+              'MemAvailable: %d kB' % (available // 1024),
+              'SwapTotal: %d kB' % (swap_total // 1024), 'SwapFree: %d kB' % (swap_free // 1024)]
+    lines += ['@@loadavg', '%.2f %.2f %.2f 1/400 12345' % tuple(v['load'])]
+    lines += ['@@pressure/memory']
+    if v['psiSome'] is not None:
+        lines += ['some avg10=%.2f avg60=0.00 avg300=0.00 total=1' % v['psiSome'],
+                  'full avg10=%.2f avg60=0.00 avg300=0.00 total=1' % v['psiFull']]
+    lines += ['@@diskstats',
+              ' 259 0 nvme0n1 1 0 %d 0 1 0 %d 0 0 0 0' % (sectors_read, sectors_written),
+              ' 259 1 nvme0n1p1 1 0 5 0 1 0 5 0 0 0 0']
+    lines += ['@@net/dev', 'Inter-|   Receive', ' face |bytes',
+              '    lo: 999 1 0 0 0 0 0 0 999 1 0 0 0 0 0 0',
+              '  eth0: %d 1 0 0 0 0 0 0 %d 1 0 0 0 0 0 0' % (rx, tx)]
+    lines += ['@@boot_id', v['bootId']]
+    lines += ['@@df', 'Filesystem Type 1024-blocks Used Available Capacity Mounted on']
+    for device, mount, size, used in v['filesystems']:
+        size_k = int(size * GIB / 1024)
+        used_k = int(used * GIB / 1024)
+        lines.append('%s btrfs %d %d %d %d%% %s' % (device, size_k, used_k, size_k - used_k,
+                                              used_k * 100 // max(1, size_k), mount))
+    lines += ['@@end']
+    return '\n'.join(lines) + '\n'
+
+
+if __name__ == '__main__':
+    main()

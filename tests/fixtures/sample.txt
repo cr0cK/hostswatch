@@ -1,0 +1,43 @@
+@@uptime
+86400.00 345600.00
+@@stat
+cpu  1000 0 1000 8000 0 0 0 0 0 0
+cpu0 0 0 0 0 0 0 0 0 0 0
+cpu1 0 0 0 0 0 0 0 0 0 0
+cpu2 0 0 0 0 0 0 0 0 0 0
+cpu3 0 0 0 0 0 0 0 0 0 0
+intr 12345
+@@meminfo
+MemTotal:       33554432 kB
+MemFree:         1000000 kB
+MemAvailable:   16777216 kB
+SwapTotal:       8388608 kB
+SwapFree:        6291456 kB
+@@loadavg
+2.10 1.85 1.50 3/900 12345
+@@pressure/memory
+some avg10=12.50 avg60=3.00 avg300=1.00 total=123456
+full avg10=4.25 avg60=1.00 avg300=0.50 total=65432
+@@diskstats
+ 259       0 nvme0n1 1000 0 20000 0 500 0 10000 0 0 0 0
+ 259       1 nvme0n1p1 10 0 200 0 5 0 100 0 0 0 0
+   7       0 loop0 1 0 8 0 0 0 0 0 0 0 0
+ 252       0 zram0 1 0 8 0 0 0 0 0 0 0 0
+@@net/dev
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 5000 10 0 0 0 0 0 0 5000 10 0 0 0 0 0 0
+  eth0: 100000 10 0 0 0 0 0 0 20000 10 0 0 0 0 0 0
+tailscale0: 70000 10 0 0 0 0 0 0 9000 10 0 0 0 0 0 0
+docker0: 1 1 0 0 0 0 0 0 1 1 0 0 0 0 0 0
+@@boot_id
+00000000-0000-4000-8000-000000000001
+@@df
+Filesystem     Type  1024-blocks      Used  Available Capacity Mounted on
+/dev/nvme0n1p3 btrfs  998244352 432013312  566231040      44% /home
+/dev/nvme0n1p3 btrfs  998244352 432013312  566231040      44% /
+/dev/nvme0n1p2 ext4     1992552    479580    1391732      26% /boot
+cloud.fs       fuse   524288000   5875996  518412004       2% /home/user/CloudDrive
+remote         fuse.sshfs 1000 10 990 1% /mnt/remote
+/dev/sdb1      ext4    1000000    500000     500000      50% /mnt/My Disk
+@@end

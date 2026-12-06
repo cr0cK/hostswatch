@@ -1,0 +1,13 @@
+{
+  "uuid": "hostswatch@cr0ck.github.io",
+  "name": "Hostswatch",
+  "description": "Keep the memory of your machines in sight from the top bar: CPU, memory, disk, and network of this device and of the Linux devices of your Tailscale network, read over SSH with nothing to install on them.",
+  "shell-version": [
+    "49",
+    "50",
+    "51"
+  ],
+  "url": "https://github.com/cr0cK/hostswatch",
+  "settings-schema": "org.gnome.shell.extensions.hostswatch",
+  "version-name": "0.0.0"
+}
