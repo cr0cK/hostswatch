@@ -183,6 +183,17 @@ test('a reply of a replaced sample changes neither state nor timers', async () =
     assert.ok(h.sampler.state('local').sampling);
 });
 
+test('a device forgotten while still a target is sampled again at once', async () => {
+    const h = harness();
+    h.sampler.setTargets(['nas']);
+    await h.finish('nas');
+    h.sampler.forget('nas');
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.sampler.state('nas').sample, null);
+    h.sampler.setTargets(['nas']);
+    assert.equal(h.calls.length, 2, 'no second start');
+});
+
 test('destroy removes a pending retry timer', async () => {
     const h = harness();
     h.sampler.setTargets(['local']);

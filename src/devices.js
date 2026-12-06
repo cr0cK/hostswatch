@@ -121,9 +121,9 @@ export function pinDevice(pins, id, name) {
     return [...pins, [id, name]];
 }
 
-/** Stored pins as the extension reads them: each ID once, at most MAX_PINS, in order. */
+/** Stored pins as the extension reads them: each ID once, never this device's, at most MAX_PINS. */
 export function normalizePins(pins) {
-    const seen = new Set();
+    const seen = new Set([LOCAL_ID]);
     return pins.filter(([id]) => !seen.has(id) && seen.add(id)).slice(0, MAX_PINS);
 }
 

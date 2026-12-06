@@ -92,7 +92,7 @@ test('relays of a VPN provider are not listed', () => {
 });
 
 test('stored pins are read once each, five at most', () => {
-    const stored = [['a', 'a'], ['b', 'b'], ['a', 'x'], ['c', 'c'], ['d', 'd'], ['e', 'e'], ['f', 'f']];
+    const stored = [['a', 'a'], [LOCAL_ID, 'x'], ['b', 'b'], ['a', 'x'], ['c', 'c'], ['d', 'd'], ['e', 'e'], ['f', 'f']];
     assert.deepEqual(normalizePins(stored).map(([id]) => id), ['a', 'b', 'c', 'd', 'e']);
 });
 

@@ -420,6 +420,11 @@ sleep 2.5
 check "agent-01 has values while nas is still sampling" test "$(shell_eval "$STATE('nDEV1').sample !== null && $STATE('nDEV2').sample === null")" = true
 wait_state_of nDEV2 "s.error !== null" 10
 check "nas reads timeout" test "$(row_value nDEV2)" = timeout
+check "its shared connection is closed (ssh -O exit nas)" python3 -c '
+import json, sys
+calls = [json.loads(line)["args"] for line in open(sys.argv[1])]
+sys.exit(not any(a[-3:] == ["-O", "exit", "nas"] and any(x.startswith("ControlPath=") for x in a) for a in calls))
+' "$HOSTSWATCH_FAKE_DIR/calls.log"
 
 begin "Offline: a pinned device that goes offline reads off and forgets its values" 2
 gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas')]"
@@ -468,6 +473,10 @@ check "the pin action reads Top bar full" \
 check "and is insensitive" test "$(shell_eval "$ENTRY('nDEV3').pin.reactive")" = false
 check "six chips are made" test "$(shell_eval "$HL_EXT._chipBox.get_n_children()")" = 6
 shown=$(shell_eval "$HL_EXT._chipBox.get_children().filter(c => c.visible).length")
+check "this device's chip shows first, then the pins in order, as a prefix ($shown shown)" \
+    test "$(shell_eval "$HL_EXT._chipBox.get_children().map(c => c.visible ? 1 : 0).join('')")" = \
+    "$(python3 -c "import sys; n = int(sys.argv[1]); print('1' * n + '0' * (6 - n))" "$shown")"
+check "at least two chips show at 1280 px" test "$shown" -ge 2
 check "the ones that do not fit fold into +N ($shown shown)" \
     test "$(shell_eval "$HL_EXT._more.visible && $HL_EXT._moreLabel.text")" = "+$((6 - shown))"
 check "a critical device folded away turns +N critical" test "$(level_of "$HL_EXT._more")" = critical

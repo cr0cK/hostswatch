@@ -440,6 +440,9 @@ export default class HostswatchExtension extends Extension {
             [Main.panel._centerBox, Main.panel._centerBox.connect('notify::width', () => this._queueFit())],
             [Main.panel._rightBox, Main.panel._rightBox.connect('child-added', () => this._queueFit())],
             [Main.panel._rightBox, Main.panel._rightBox.connect('child-removed', () => this._queueFit())],
+            // An indicator that grows or hides changes the room too; the fit is idempotent, so the
+            // width change it causes itself settles at once.
+            [Main.panel._rightBox, Main.panel._rightBox.connect('notify::width', () => this._queueFit())],
         ];
         this._indicator.menu.connect('open-state-changed', (_menu, open) => {
             if (!this._sampler)
@@ -614,6 +617,7 @@ export default class HostswatchExtension extends Extension {
         const fits = widths.reduce((sum, width) => sum + width, 0) <= room;
         let shown = fits ? chips.length : 0;
         if (!fits) {
+            this._moreLabel.text = `+${chips.length}`;
             room -= this._more.get_preferred_width(-1)[1] + CHIP_SPACING;
             for (const width of widths) {
                 if (shown > 0 && width > room)

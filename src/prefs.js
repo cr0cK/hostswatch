@@ -3,6 +3,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
+import {normalizePins} from './devices.js';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 /** A spin row bound to an integer key, with its range. */
@@ -44,12 +45,12 @@ function pinnedGroup(settings) {
     let rows = [];
     const build = () => {
         rows.forEach(row => group.remove(row));
-        const pins = settings.get_value('pinned-devices').deepUnpack();
+        const pins = normalizePins(settings.get_value('pinned-devices').deepUnpack());
         rows = pins.map(([id, name]) => {
             const row = new Adw.ActionRow({title: name, use_markup: false});
             const unpin = new Gtk.Button({label: 'Unpin', valign: Gtk.Align.CENTER});
             unpin.connect('clicked', () => {
-                const current = settings.get_value('pinned-devices').deepUnpack();
+                const current = normalizePins(settings.get_value('pinned-devices').deepUnpack());
                 settings.set_value('pinned-devices',
                     new GLib.Variant('a(ss)', current.filter(([pinned]) => pinned !== id)));
             });
