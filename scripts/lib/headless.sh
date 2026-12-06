@@ -253,14 +253,24 @@ pointer_click_at() {
 }
 
 # Clicks the centre of an actor, given as a JavaScript expression.
-pointer_click() {
-    local centre
-    centre=$(shell_eval "(() => {
+actor_centre() {
+    shell_eval "(() => {
         const [x, y] = ($1).get_transformed_position();
         const [w, h] = ($1).get_transformed_size();
         return [x + w / 2, y + h / 2].join(' ');
-    })()")
-    pointer_click_at $centre
+    })()"
+}
+
+pointer_click() {
+    pointer_click_at $(actor_centre "$1")
+}
+
+# Moves the pointer to the centre of an actor, without clicking.
+pointer_move_to() {
+    local x y
+    read -r x y <<<"$(actor_centre "$1")"
+    shell_eval "globalThis.__pointer.notify_absolute_motion(GLib.get_monotonic_time(), $x, $y); 'ok'" >/dev/null
+    sleep 0.2
 }
 
 # Scrolls the wheel by $3 notches (down by default, up with "up") at a point.

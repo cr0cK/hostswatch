@@ -48,6 +48,12 @@ test('two samples give every rate over the device uptime', () => {
     assert.equal(rates.netTx, 100);
 });
 
+test('no rate over a gap longer than two minutes', () => {
+    const first = parseSample(FIXTURE);
+    assert.equal(computeRates(first, later(first, {uptime: first.uptime + 121})).netRx, null);
+    assert.equal(computeRates(first, later(first, {uptime: first.uptime + 120})).netRx, 0);
+});
+
 test('a sample without uptime gives no rate', () => {
     const first = parseSample(FIXTURE);
     const later2 = later(first, {uptime: first.uptime + 10});

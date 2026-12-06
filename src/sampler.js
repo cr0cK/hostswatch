@@ -169,7 +169,10 @@ export class Sampler {
 
     _pump() {
         while (!this._destroyed && this._running < MAX_RUNNING && this._queue.size) {
-            const id = this._targets.find(target => this._queue.has(target));
+            // The sample that has waited longest starts first: the queue keeps arrival order, and
+            // targets added together arrive in the order of the list.
+            const targets = new Set(this._targets);
+            const id = [...this._queue].find(queued => targets.has(queued));
             if (id === undefined) {
                 this._queue.clear();
                 return;

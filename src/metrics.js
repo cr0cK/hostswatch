@@ -15,6 +15,8 @@ export function swapUsed(sample) {
     return {used: Math.max(0, swapTotal - swapFree), total: swapTotal};
 }
 
+export const MAX_RATE_SECONDS = 120;
+
 function sumDeltas(previous, current, keys, seconds) {
     if (!previous || !current)
         return null;
@@ -55,7 +57,7 @@ function cpuUsage(previous, current) {
  * The rates between two consecutive successful samples of a device: CPU usage in percent, disk
  * read and write and network receive and transmit in bytes per second. Every field is null when
  * it cannot be computed; all are null when the device rebooted (another boot id) or the elapsed
- * time is not above zero, or when there is no previous sample.
+ * time is not above zero or over MAX_RATE_SECONDS, or when there is no previous sample.
  */
 export function computeRates(previous, current) {
     const none = {cpu: null, diskRead: null, diskWrite: null, netRx: null, netTx: null};
@@ -66,7 +68,8 @@ export function computeRates(previous, current) {
     if (!Number.isFinite(previous.uptime) || !Number.isFinite(current.uptime))
         return none;
     const seconds = current.uptime - previous.uptime;
-    if (!(seconds > 0))
+    // Over a long gap (the menu stayed closed, the device slept) an average is not a current rate.
+    if (!(seconds > 0) || seconds > MAX_RATE_SECONDS)
         return none;
     const disk = sumDeltas(previous.disks, current.disks, ['read', 'written'], seconds);
     const net = sumDeltas(previous.network, current.network, ['rx', 'tx'], seconds);

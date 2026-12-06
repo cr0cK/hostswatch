@@ -107,6 +107,16 @@ test('at most four samples run at once, the waiting ones in target order', async
     assert.deepEqual(h.calls, ['a', 'b', 'c', 'd', 'e']);
 });
 
+test('the sample that waited longest starts first, so a retry never starves a waiting device', async () => {
+    const h = harness();
+    h.sampler.setTargets(['a', 'b', 'c', 'd', 'e', 'f']);
+    await h.finish('a', {error: {short: 'x', long: 'x'}});
+    assert.deepEqual(h.calls.slice(4), ['e']);
+    await h.advance(RETRY_SECONDS);
+    await h.finish('b');
+    assert.deepEqual(h.calls.slice(4), ['e', 'f'], 'f waited longer than the retry of a');
+});
+
 test('a device that stops being a target is killed and keeps its values', async () => {
     const h = harness();
     h.sampler.setTargets(['local']);

@@ -128,6 +128,14 @@ pointer_click "$ROW"
 sleep 0.3
 check "activating it again expands it" test "$(shell_eval "$DETAILS.item.visible")" = true
 menu_close
+shell_eval "$HL_EXT._expanded = null; 'ok'" >/dev/null
+pointer_move_to "$CHIP.actor"
+shell_eval "$HL_EXT._indicator.menu.open(); 'ok'" >/dev/null
+wait_for "$HL_EXT._indicator.menu.isOpen"
+sleep 0.3
+check "an open not made by a click leaves the rows as they were, pointer on the chip or not" \
+    test "$(shell_eval "$DETAILS.item.visible")" = false
+menu_close
 
 # --- First sample, failures, stale values -----------------------------------------------------
 begin "First sample: the chip shows … while it runs"

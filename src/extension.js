@@ -320,7 +320,7 @@ export default class HostswatchExtension extends Extension {
             if (!this._sampler)
                 return;
             this._menuOpen = open;
-            if (open) {
+            if (open && this._openedByPointer()) {
                 const chosen = this._chipUnderPointer();
                 if (chosen)
                     this._expanded = chosen;
@@ -330,6 +330,12 @@ export default class HostswatchExtension extends Extension {
                 this._sampler.menuOpened();
             this._render();
         });
+    }
+
+    /** Whether the event that opens the menu is a pointer button: a key or a touch opens it as left. */
+    _openedByPointer() {
+        const type = Clutter.get_current_event()?.type();
+        return type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.BUTTON_RELEASE;
     }
 
     /** The device of the chip under the pointer, read when the menu opens. */
