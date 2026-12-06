@@ -4,6 +4,7 @@ status: draft
 version: v0.2
 created: 2026-12-06
 builds-on: MON
+tracking: "#10"
 ---
 
 # Hostswatch — MON2 specification
@@ -36,9 +37,9 @@ changes it.
 The expanded details of a watchable device (MON, Menu), with the new lines in bold:
 
 1. **Memory**, 2. **Swap**, 3. **Pressure**, as in MON.
-4. **Processes**: one line per top process, in a grid like the disk lines (MON2 amends MON's
-   disk rule only by sharing it): the command name, then the PID in dim text, then the resident
-   size and the percent of `MemTotal`, such as `firefox  4021  4.2 GiB · 13%`. The size and percent
+4. **Processes**: one line per top process, in a grid like the disk lines: the command name,
+   then the PID in dim text, then the resident size and the percent of `MemTotal`, such as
+   `firefox  4021  4.2 GiB · 13%`. The size and percent
    are right-aligned on one edge; their numbers are bold, as every number of the details. The
    name is plain text, never markup, and is ellipsized past 24 characters.
 5. **CPU**, 6. **Disk** and **I/O**, 7. **Network**, as in MON.
@@ -121,7 +122,7 @@ notifications, history, non-Linux devices, and the rest).
 
 ## Plans
 
-Each plan is one PR, delivered in order. Its delivery is stamped on the tracking issue.
+Each plan is one PR, delivered in order. Its delivery is stamped on the tracking issue, #10.
 
 ### MON2-P1: top processes in the details
 
