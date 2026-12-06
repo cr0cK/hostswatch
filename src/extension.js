@@ -18,10 +18,13 @@ import {
     boldNumbers, formatPercent, formatPressure, formatRate, formatUsedOf, formatUsedSlash, relativeTime,
 } from './format.js';
 import {memoryLevel} from './levels.js';
+import {LocalReader} from './local.js';
 import {memoryUsed, swapUsed} from './metrics.js';
-import {COLLECT_SCRIPT, parseSample} from './parse.js';
+import {COLLECT_SCRIPT, parseSample, STREAM_SCRIPT} from './parse.js';
 import {CommandRunner} from './runner.js';
 import {Sampler} from './sampler.js';
+import {Streams} from './stream.js';
+import {chipView, sameView, STALE_OPACITY} from './views.js';
 
 // Pixels kept free between the chips and the clock, and between two chips.
 const CHIP_MARGIN = 12;
@@ -36,10 +39,14 @@ const SSH_OPTIONS = [
     '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no', '-o', 'UpdateHostKeys=no',
 ];
 const LIST_HEIGHT = 480;
-const NAME_MAX_CHARS = 12;
-const STALE_OPACITY = 153;
 const DIM_OPACITY = 170;
 const LEVEL_CLASSES = ['normal', 'warning', 'critical'].map(level => `hostswatch-level-${level}`);
+
+/** A sample from the script's output, or the error of output that is not one. */
+function toSample(text, name, remote) {
+    const sample = parseSample(text);
+    return sample ? {sample} : {error: sampleError({exitCode: 0}, name, remote)};
+}
 
 /** A label that wraps instead of ellipsizing, which would silently disable `line_wrap`. */
 function wrapLabel(text, params = {}) {
@@ -50,16 +57,29 @@ function wrapLabel(text, params = {}) {
     return label;
 }
 
+// The setters below leave an actor alone when it already shows the value: a render that
+// changes nothing then costs no relayout and no restyle.
+
 function setBoldNumbers(label, text) {
+    if (label.text === text)
+        return;
     label.text = text; // notifies the accessible name, which set_markup() alone does not
     label.clutter_text.set_markup(boldNumbers(text));
 }
 
+/** Adds or removes a style class, only when the actor does not have it as asked already. */
+function setStyleClass(actor, name, on) {
+    if (actor.has_style_class_name(name) === on)
+        return;
+    if (on)
+        actor.add_style_class_name(name);
+    else
+        actor.remove_style_class_name(name);
+}
+
 function setLevelClass(actor, level) {
     for (const name of LEVEL_CLASSES)
-        actor.remove_style_class_name(name);
-    if (level)
-        actor.add_style_class_name(`hostswatch-level-${level}`);
+        setStyleClass(actor, name, name === `hostswatch-level-${level}`);
 }
 
 /**
@@ -71,6 +91,8 @@ class Gauge {
     constructor(styleClass, vertical) {
         this._vertical = vertical;
         this._percent = 0;
+        this._level = null;
+        this._length = null;
         this.actor = new St.Widget({
             style_class: `hostswatch-gauge ${styleClass}`,
             layout_manager: new Clutter.BinLayout(),
@@ -89,7 +111,11 @@ class Gauge {
     }
 
     set(percent, level) {
-        this._percent = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+        percent = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+        if (percent === this._percent && level === this._level)
+            return;
+        this._percent = percent;
+        this._level = level;
         setLevelClass(this.actor, level);
         this._sync();
     }
@@ -98,6 +124,10 @@ class Gauge {
         const box = this.actor.get_allocation_box();
         const size = this._vertical ? box.get_height() : box.get_width();
         const length = Math.round(size * this._percent / 100);
+        // A change of percent that moves no pixel leaves the fill alone.
+        if (length === this._length)
+            return;
+        this._length = length;
         if (this._vertical)
             this._fill.height = length;
         else
@@ -132,6 +162,8 @@ class Chip {
         this.actor.add_child(this.gauge.actor);
         this.actor.add_child(this.name);
         this.actor.add_child(this.value);
+        // What the chip shows, as chipView() gives it; null before the first render.
+        this.view = null;
     }
 }
 
@@ -225,11 +257,19 @@ export default class HostswatchExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
         this._runner = new CommandRunner();
+        this._local = new LocalReader();
+        this._streams = new Streams({
+            setTimer: (milliseconds, callback) => this._setTimer(milliseconds, callback),
+            clearTimer: id => GLib.Source.remove(id),
+        });
         // HOSTSWATCH_LOCAL_NAME replaces the host name in the headless runs, so their
         // screenshots never show a real machine.
         const hostName = GLib.getenv('HOSTSWATCH_LOCAL_NAME') || GLib.get_host_name() || 'localhost';
         this._localName = hostName.split('.')[0].toLowerCase();
-        this._localCommand = GLib.getenv('HOSTSWATCH_LOCAL_COMMAND') || CommandRunner.find('sh');
+        // This device is read from /proc in the Shell itself. HOSTSWATCH_LOCAL_COMMAND replaces
+        // that with a command run as `sh -c <script>` would be: the headless runs answer from a
+        // fake that way.
+        this._localCommand = GLib.getenv('HOSTSWATCH_LOCAL_COMMAND') || null;
         this._ssh = CommandRunner.find('ssh');
         this._tailscale = CommandRunner.find('tailscale');
         this._controlOptions = this._controlMaster();
@@ -242,15 +282,13 @@ export default class HostswatchExtension extends Extension {
         this._renderId = 0;
         this._sampler = new Sampler({
             collect: id => this._collect(id),
-            setTimer: (milliseconds, callback) => GLib.timeout_add(
-                GLib.PRIORITY_DEFAULT, milliseconds, () => {
-                    callback();
-                    return GLib.SOURCE_REMOVE;
-                }),
+            setTimer: (milliseconds, callback) => this._setTimer(milliseconds, callback),
             clearTimer: id => GLib.Source.remove(id),
             now: () => GLib.get_monotonic_time() / 1000,
             intervalSeconds: () => this._settings.get_int('refresh-interval'),
             onChange: () => this._queueRender(),
+            // A device no longer sampled closes its stream.
+            release: id => this._streams?.close(id),
         });
 
         this._buildIndicator();
@@ -285,6 +323,10 @@ export default class HostswatchExtension extends Extension {
         // kills the processes themselves.
         this._sampler?.destroy();
         this._sampler = null;
+        this._streams?.destroy();
+        this._streams = null;
+        this._local?.destroy();
+        this._local = null;
         this._runner?.destroy();
         this._runner = null;
         // The list is in the menu's actors but not among its items: destroy it by hand.
@@ -295,6 +337,13 @@ export default class HostswatchExtension extends Extension {
         this._chips = null;
         this._entries = null;
         this._settings = null;
+    }
+
+    _setTimer(milliseconds, callback) {
+        return GLib.timeout_add(GLib.PRIORITY_DEFAULT, milliseconds, () => {
+            callback();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     /**
@@ -390,25 +439,52 @@ export default class HostswatchExtension extends Extension {
         this._sampler.setTargets(targets);
     }
 
+    /** Starts a sample of a device: {result, kill()}, as the sampler expects it. */
     _collect(id) {
         const device = this._devices().find(d => d.id === id);
-        const remote = device && !device.local;
-        const argv = remote
-            ? [this._ssh, ...SSH_OPTIONS, ...this._controlOptions, device.name, `exec sh -c '${COLLECT_SCRIPT}'`]
-            : [this._localCommand, '-c', COLLECT_SCRIPT];
-        const handle = this._runner.start(argv, SAMPLE_TIMEOUT_SECONDS);
+        if (device && !device.local)
+            return this._collectRemote(device);
+        const name = device?.name ?? id;
+        if (!this._localCommand) {
+            const handle = this._local.start(this._runner.timeLimit(SAMPLE_TIMEOUT_SECONDS));
+            const result = handle.result.then(reply => (reply.timedOut
+                ? {error: sampleError(reply, name)} : toSample(reply.text, name, false)));
+            return {result, kill: handle.kill};
+        }
+        const handle = this._runner.start([this._localCommand, '-c', COLLECT_SCRIPT], SAMPLE_TIMEOUT_SECONDS);
         const result = handle.result.then(reply => {
-            if (reply.missing && !remote)
-                reply = {...reply, missing: false, spawnError: 'sh not found'};
-            if (!reply.timedOut && !reply.killed && reply.exitCode === 0) {
-                const sample = parseSample(reply.stdout);
-                if (sample)
-                    return {sample};
-            }
+            if (reply.missing)
+                reply = {...reply, missing: false, spawnError: `${this._localCommand} not found`};
+            if (!reply.timedOut && !reply.killed && reply.exitCode === 0)
+                return toSample(reply.stdout, name, false);
+            return {error: sampleError(reply, name, false)};
+        });
+        return {result, kill: handle.kill};
+    }
+
+    /**
+     * The next sample of another device, from its stream: one SSH connection that runs the
+     * script in a loop, opened at the first sample and again after a failure, an interval
+     * change, or a name change.
+     */
+    _collectRemote(device) {
+        // The interval is an integer of the schema's range, so the fixed wrapper stays fixed.
+        const interval = this._settings.get_int('refresh-interval');
+        const argv = [
+            this._ssh, ...SSH_OPTIONS, ...this._controlOptions, device.name,
+            `exec sh -c '${STREAM_SCRIPT}' hostswatch ${interval}`,
+        ];
+        const handle = this._streams.next(device.id, argv.join('\n'),
+            this._runner.timeLimit(SAMPLE_TIMEOUT_SECONDS) * 1000,
+            (onText, onEnd) => this._runner.stream(argv, onText, onEnd));
+        const result = handle.result.then(reply => {
+            if (reply.text !== undefined)
+                return toSample(reply.text, device.name, true);
+            const failure = reply.timedOut ? reply : reply.end;
             // A dead shared connection (after a suspend, a network change) would fail the retry too.
-            if (remote && this._controlOptions.length && (reply.timedOut || reply.exitCode === 255))
+            if (this._controlOptions.length && (failure.timedOut || failure.exitCode === 255))
                 this._runner?.start([this._ssh, ...this._controlOptions, '-O', 'exit', device.name], 5);
-            return {error: sampleError(reply, device?.name ?? id, remote)};
+            return {error: sampleError(failure, device.name, true)};
         });
         return {result, kill: handle.kill};
     }
@@ -591,13 +667,16 @@ export default class HostswatchExtension extends Extension {
         this._renderMenu();
     }
 
+    /** Renders the chips, and fits them again in the top bar when one of them changed. */
     _renderChips() {
         const devices = this._chipDevices();
         const wanted = new Set(devices.map(d => d.id));
+        let changed = false;
         for (const [id, chip] of this._chips) {
             if (!wanted.has(id)) {
                 chip.actor.destroy();
                 this._chips.delete(id);
+                changed = true;
             }
         }
         devices.forEach((device, index) => {
@@ -607,12 +686,16 @@ export default class HostswatchExtension extends Extension {
                 this._chips.set(device.id, chip);
                 this._chipBox.add_child(chip.actor);
             }
-            this._chipBox.set_child_at_index(chip.actor, index);
-            this._renderChip(chip, device);
+            if (this._chipBox.get_child_at_index(index) !== chip.actor) {
+                this._chipBox.set_child_at_index(chip.actor, index);
+                changed = true;
+            }
+            changed = this._renderChip(chip, device) || changed;
         });
         this._chipBox.visible = devices.length > 0;
         this._icon.visible = devices.length === 0;
-        this._fitChips();
+        if (changed)
+            this._fitChips();
     }
 
     _queueFit() {
@@ -661,28 +744,18 @@ export default class HostswatchExtension extends Extension {
         setLevelClass(this._more, ['critical', 'warning'].find(level => levels.includes(level)) ?? null);
     }
 
+    /** Renders a chip; false when it already showed the same. */
     _renderChip(chip, device) {
-        const characters = Array.from(device.name);
-        const name = characters.length > NAME_MAX_CHARS
-            ? `${characters.slice(0, NAME_MAX_CHARS - 1).join('')}…` : device.name;
-        chip.name.text = name;
-        if (!device.watchable) {
-            setLevelClass(chip.actor, null);
-            chip.gauge.set(0, null);
-            chip.value.text = device.absent || device.online ? '—' : 'off';
-            chip.actor.opacity = 255;
-            return;
-        }
-        const {state, memory, level} = this._view(device);
-        setLevelClass(chip.actor, level);
-        if (memory) {
-            chip.gauge.set(memory.percent, level);
-            chip.value.text = formatPercent(memory.percent);
-        } else {
-            chip.gauge.set(0, null);
-            chip.value.text = state.error ? '—' : '…';
-        }
-        chip.actor.opacity = state.stale ? STALE_OPACITY : 255;
+        const view = chipView(device, device.watchable ? this._view(device) : undefined);
+        if (sameView(chip.view, view))
+            return false;
+        chip.view = view;
+        chip.name.text = view.name;
+        setLevelClass(chip.actor, view.level);
+        chip.gauge.set(view.percent, view.level);
+        chip.value.text = view.value;
+        chip.actor.opacity = view.opacity;
+        return true;
     }
 
     _renderMenu() {
@@ -701,8 +774,11 @@ export default class HostswatchExtension extends Extension {
             this._expanded = null;
         devices.forEach((device, index) => {
             const {row, details} = this._entry(device);
-            this._list.moveMenuItem(row, index * 2);
-            this._list.moveMenuItem(details.item, index * 2 + 1);
+            // Moving an item re-adds its actor, even to the place it has already.
+            if (this._list.box.get_child_at_index(index * 2) !== row)
+                this._list.moveMenuItem(row, index * 2);
+            if (this._list.box.get_child_at_index(index * 2 + 1) !== details.item)
+                this._list.moveMenuItem(details.item, index * 2 + 1);
             this._renderRow(row, device);
             this._renderDetails(details, device);
         });
@@ -734,8 +810,8 @@ export default class HostswatchExtension extends Extension {
         row.thisLabel.visible = device.local;
         row.device = device;
         this._renderPinButton(row);
-        row.valueLabel.remove_style_class_name('hostswatch-row-error');
-        row.valueLabel.opacity = DIM_OPACITY;
+        setStyleClass(row.valueLabel, 'hostswatch-row-error', device.watchable && state.error !== null);
+        row.valueLabel.opacity = device.watchable && (state.error || memory) ? 255 : DIM_OPACITY;
         if (!device.watchable) {
             row.gauge.actor.visible = false;
             if (!device.online) {
@@ -746,12 +822,9 @@ export default class HostswatchExtension extends Extension {
                     : isSshTarget(device.name) ? device.os || 'unknown OS' : 'no SSH name';
             }
         } else if (state.error) {
-            row.valueLabel.opacity = 255;
             row.gauge.actor.visible = false;
             row.valueLabel.text = state.error.short;
-            row.valueLabel.add_style_class_name('hostswatch-row-error');
         } else if (memory) {
-            row.valueLabel.opacity = 255;
             row.gauge.actor.visible = true;
             row.gauge.set(memory.percent, level);
             row.valueLabel.text = formatUsedSlash(memory.used, memory.total);
@@ -759,10 +832,7 @@ export default class HostswatchExtension extends Extension {
             row.gauge.actor.visible = false;
             row.valueLabel.text = '…';
         }
-        if (this._expanded === device.id)
-            row.add_style_class_name('hostswatch-expanded');
-        else
-            row.remove_style_class_name('hostswatch-expanded');
+        setStyleClass(row, 'hostswatch-expanded', this._expanded === device.id);
     }
 
     _renderDetails(details, device) {

@@ -97,7 +97,12 @@ fake_unset() {
     rm -f "$HOSTSWATCH_FAKE_DIR/$1"
 }
 
-# The number of calls the fake received for a target.
+# The number of samples the fake printed for a target: over SSH, one stream prints many.
+fake_samples() {
+    cat "$HOSTSWATCH_FAKE_DIR/$1.state" 2>/dev/null || echo 0
+}
+
+# The number of calls the fake received for a target: the processes started for it.
 fake_count() {
     python3 -c '
 import json, sys

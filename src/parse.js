@@ -15,6 +15,26 @@ export const COLLECT_SCRIPT = [
     'echo @@end',
 ].join('\n');
 
+/**
+ * The script run over SSH: the collection script in a loop, with a pause of `$1` seconds after
+ * each run. Each run ends with its `@@end` line, so the output is a stream of samples, read as
+ * they come over one long-lived connection. It holds no single quote either.
+ */
+export const STREAM_SCRIPT = `while :; do\n${COLLECT_SCRIPT}\nsleep "$1" || exit\ndone`;
+
+// Filesystem types `df -l` leaves out, with the ones the collection script excludes (`-x`), FUSE,
+// and the pseudo filesystems whose size is zero: the local reader never asks their size.
+const NOT_LOCAL_TYPES = new Set([
+    'tmpfs', 'devtmpfs', 'squashfs', 'overlay', 'efivarfs',
+    'autofs', 'proc', 'subfs', 'debugfs', 'devpts', 'fusectl', 'mqueue', 'rpc_pipefs', 'sysfs',
+    'devfs', 'kernfs', 'ignore', 'none',
+    'acfs', 'afs', 'coda', 'auristorfs', 'fhgfs', 'gpfs', 'ibrix', 'ocfs2', 'vxfs',
+    'nfs', 'nfs4', 'cifs', 'smbfs', 'smb3',
+    'cgroup', 'cgroup2', 'securityfs', 'pstore', 'bpf', 'tracefs', 'configfs', 'binfmt_misc',
+    'selinuxfs', 'hugetlbfs', 'ramfs', 'nsfs',
+]);
+const DF_HEADER = 'Filesystem Type 1024-blocks Used Available Capacity Mounted on';
+
 const WHOLE_DISK = /^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+|mmcblk\d+)$/;
 const VIRTUAL_INTERFACE = /^(lo$|veth|docker|br-|virbr|cni|flannel|tailscale)/;
 const MAX_FILESYSTEMS = 6;
@@ -173,4 +193,65 @@ export function parseSample(text) {
         network: parseNetDev(sections.get('net/dev') ?? []),
         filesystems: parseDf(sections.get('df') ?? []),
     };
+}
+
+// /proc/self/mounts writes a space, a tab, a newline, and a backslash as octal escapes.
+function unescapeMount(text) {
+    return text.replace(/\\([0-7]{3})/g, (_match, octal) => String.fromCharCode(parseInt(octal, 8)));
+}
+
+/**
+ * The filesystems whose size the local reader asks, from /proc/self/mounts: the local ones of
+ * `df -l`, less the types the collection script excludes and FUSE, so a hung network or FUSE
+ * mount is never touched. One per device, at its shortest mount point, as parseSample keeps it.
+ */
+export function localFilesystems(mounts) {
+    const byDevice = new Map();
+    for (const line of (mounts ?? '').split('\n')) {
+        const fields = line.split(' ');
+        if (fields.length < 3)
+            continue;
+        const [device, mount] = fields.slice(0, 2).map(unescapeMount);
+        const type = fields[2];
+        const remote = device.includes(':') || device.startsWith('//') || device === '-hosts';
+        if (remote || NOT_LOCAL_TYPES.has(type) || type === 'fuse' || type.startsWith('fuse.') ||
+            !mount.startsWith('/'))
+            continue;
+        const known = byDevice.get(device);
+        if (!known || mount.length < known.mount.length ||
+            (mount.length === known.mount.length && mount < known.mount))
+            byDevice.set(device, {device, type, mount});
+    }
+    return [...byDevice.values()];
+}
+
+/**
+ * The `df -klPT` section for filesystems with their size and used bytes, as the collection
+ * script prints it; df leaves out a filesystem of size zero, and so does this.
+ */
+export function dfSection(filesystems) {
+    const rows = filesystems
+        .filter(f => f && f.size > 0)
+        .map(({device, type, mount, size, used}) => {
+            const sizeK = Math.floor(size / 1024);
+            const usedK = Math.floor(used / 1024);
+            const percent = Math.ceil(usedK * 100 / Math.max(1, sizeK));
+            return `${device} ${type} ${sizeK} ${usedK} ${Math.max(0, sizeK - usedK)} ${percent}% ${mount}`;
+        });
+    return [DF_HEADER, ...rows].join('\n');
+}
+
+/**
+ * The text the collection script prints, from its sections in order: [name, text] pairs. The
+ * local reader builds it, so this device's sample goes through parseSample like the others.
+ */
+export function sampleText(sections) {
+    const lines = [];
+    for (const [name, text] of sections) {
+        lines.push(`@@${name}`);
+        if (text)
+            lines.push(text.endsWith('\n') ? text.slice(0, -1) : text);
+    }
+    lines.push('@@end');
+    return `${lines.join('\n')}\n`;
 }

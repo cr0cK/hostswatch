@@ -3,8 +3,11 @@
 
 Called in place of `sh` (HOSTSWATCH_LOCAL_COMMAND) as `fake-collect -c <script>`, it answers for
 the target `local`. Called as `ssh <options> <name> <command>` (when linked as `ssh`), it answers
-for the target <name>. It never runs the script: it prints a synthetic sample built from
-$HOSTSWATCH_FAKE_DIR/<target>.json, whose counters grow on each call so rates read as set.
+for the target <name>; when the command is the stream wrapper (`exec sh -c '<loop>' hostswatch
+<interval>`), it keeps answering, a sample every <interval> seconds, as the loop does. It never
+runs the script: it prints a synthetic sample built from $HOSTSWATCH_FAKE_DIR/<target>.json, whose
+counters grow on each sample so rates read as set. The control files are read again before each
+sample of a stream, so a scenario can make a running stream sleep, fail, or print bad output.
 
 Files in $HOSTSWATCH_FAKE_DIR, all optional:
   <target>.json   the device's values; keys and defaults are in DEFAULTS below
@@ -13,12 +16,13 @@ Files in $HOSTSWATCH_FAKE_DIR, all optional:
   <target>.hold   when present, leave a background child holding stdout open for 60 s
                   (its pid goes in <target>.holder, so a test can kill only that one)
   <target>.bad    when present, print output that is not a sample
-  calls.log       one JSON line per call: {"key": <target>, "args": [...]}
-  <target>.state  the call count, kept by the fake
+  calls.log       one JSON line per call (a process started): {"key": <target>, "args": [...]}
+  <target>.state  the count of samples printed, kept by the fake
 """
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -61,6 +65,21 @@ def main():
     with open(os.path.join(directory, 'calls.log'), 'a') as log:
         log.write(json.dumps({'key': target, 'args': args}) + '\n')
 
+    command = args[-1] if args else ''
+    if target != 'local' and command.startswith("exec sh -c 'while :; do"):
+        # The stream wrapper ends with the interval, the loop's $1.
+        interval = float(command.rsplit(' ', 1)[-1])
+        # Killed, the reader closes the pipe: end quietly, as the loop does on SIGPIPE.
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        while True:
+            answer(path, target)
+            sys.stdout.flush()
+            time.sleep(interval)
+    answer(path, target)
+
+
+def answer(path, target):
+    """Prints one sample for the target, or fails as its control files say."""
     if os.path.exists(path('.sleep')):
         time.sleep(float(open(path('.sleep')).read().strip() or 0))
     if os.path.exists(path('.hold')):

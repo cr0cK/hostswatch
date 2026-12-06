@@ -15,11 +15,14 @@ export const RETRY_SECONDS = 30;
  * - setTimer(milliseconds, callback) and clearTimer(id);
  * - now(): milliseconds;
  * - intervalSeconds(): the refresh interval, read at each scheduling;
- * - onChange(id): called after a device's state changed.
+ * - onChange(id): called after a device's state changed;
+ * - release(id), optional: called when a device stops being sampled, so what its samples keep
+ *   open between two of them (a stream) can go.
  */
 export class Sampler {
-    constructor({collect, setTimer, clearTimer, now, intervalSeconds, onChange}) {
+    constructor({collect, setTimer, clearTimer, now, intervalSeconds, onChange, release}) {
         this._collect = collect;
+        this._release = release ?? (() => {});
         this._setTimer = setTimer;
         this._clearTimer = clearTimer;
         this._now = now;
@@ -162,17 +165,18 @@ export class Sampler {
     _stop(id) {
         this._queue.delete(id);
         const device = this._devices.get(id);
-        if (!device)
-            return;
-        this._clearDeviceTimer(device);
-        if (device.handle) {
-            // A killed sample is not a failure: its reply is ignored.
-            device.sequence++;
-            const handle = device.handle;
-            device.handle = null;
-            this._running--;
-            handle.kill();
+        if (device) {
+            this._clearDeviceTimer(device);
+            if (device.handle) {
+                // A killed sample is not a failure: its reply is ignored.
+                device.sequence++;
+                const handle = device.handle;
+                device.handle = null;
+                this._running--;
+                handle.kill();
+            }
         }
+        this._release(id);
     }
 
     _pump() {

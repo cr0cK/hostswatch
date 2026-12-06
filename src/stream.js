@@ -1,0 +1,146 @@
+// The long-lived sample streams of the other devices: STREAM_SCRIPT runs in a loop on a device
+// over one SSH connection, and each block of its output, up to its `@@end` line, is one sample.
+// Pure: the process and the timers are injected, so node --test covers it.
+
+/** Splits a stream's output, chunk by chunk, into blocks that each end with an `@@end` line. */
+export class BlockSplitter {
+    constructor() {
+        this._partial = '';
+        this._lines = [];
+    }
+
+    /** Adds a chunk of output; returns the blocks it completes, oldest first. */
+    push(chunk) {
+        const blocks = [];
+        const lines = (this._partial + chunk).split('\n');
+        this._partial = lines.pop();
+        for (const line of lines) {
+            this._lines.push(line);
+            if (line.startsWith('@@') && line.slice(2).trim() === 'end') {
+                blocks.push(`${this._lines.join('\n')}\n`);
+                this._lines = [];
+            }
+        }
+        return blocks;
+    }
+}
+
+/**
+ * One stream per device, opened by the first sample asked of it and kept open between samples.
+ *
+ * Injected: setTimer(milliseconds, callback) and clearTimer(id).
+ */
+export class Streams {
+    constructor({setTimer, clearTimer}) {
+        this._setTimer = setTimer;
+        this._clearTimer = clearTimer;
+        this._streams = new Map();
+    }
+
+    /**
+     * The next sample of a device: {result, kill()}. result resolves with {text}, the newest
+     * block received since the previous sample, or the next one; with {end}, how the stream
+     * ended on its own; or with {timedOut: true} when no block came in timeoutMs, which closes
+     * the stream. The next sample after an end or a time limit opens a new stream. A stream
+     * opened with another key (another SSH target or interval) is closed first. kill() closes
+     * the stream.
+     *
+     * open(onText, onEnd) starts the stream's process and returns {kill()}: onText(text) gets
+     * its output as it comes, onEnd(info) is called once when it ends on its own.
+     */
+    next(id, key, timeoutMs, open) {
+        let stream = this._streams.get(id);
+        if (stream && stream.key !== key) {
+            this.close(id);
+            stream = null;
+        }
+        stream ??= this._open(id, key, open);
+        const result = new Promise(resolve => {
+            if (stream.block !== null) {
+                resolve({text: stream.block});
+                stream.block = null;
+            } else if (stream.end) {
+                this.close(id);
+                resolve({end: stream.end});
+            } else {
+                stream.waiter = resolve;
+                stream.timer = this._setTimer(timeoutMs, () => {
+                    stream.timer = 0;
+                    this.close(id);
+                    resolve({timedOut: true});
+                });
+            }
+        });
+        return {result, kill: () => this._close(id, stream)};
+    }
+
+    _open(id, key, open) {
+        const stream = {
+            key, splitter: new BlockSplitter(), block: null, end: null, waiter: null, timer: 0, handle: null,
+        };
+        this._streams.set(id, stream);
+        const handle = open(text => this._text(id, stream, text), info => this._ended(id, stream, info));
+        // A process that could not start has ended already.
+        if (!stream.end)
+            stream.handle = handle;
+        return stream;
+    }
+
+    _text(id, stream, text) {
+        if (this._streams.get(id) !== stream)
+            return;
+        // Of the blocks of one chunk, only the newest counts.
+        const block = stream.splitter.push(text).pop();
+        if (block === undefined)
+            return;
+        const resolve = stream.waiter;
+        if (!resolve) {
+            stream.block = block;
+            return;
+        }
+        stream.waiter = null;
+        this._clearStreamTimer(stream);
+        resolve({text: block});
+    }
+
+    _ended(id, stream, info) {
+        if (this._streams.get(id) !== stream)
+            return;
+        stream.handle = null;
+        stream.end = info;
+        const resolve = stream.waiter;
+        if (resolve) {
+            this.close(id);
+            resolve({end: info});
+        }
+    }
+
+    _clearStreamTimer(stream) {
+        if (stream.timer)
+            this._clearTimer(stream.timer);
+        stream.timer = 0;
+    }
+
+    _close(id, stream) {
+        if (this._streams.get(id) !== stream)
+            return;
+        this._streams.delete(id);
+        this._clearStreamTimer(stream);
+        stream.waiter = null;
+        const handle = stream.handle;
+        stream.handle = null;
+        handle?.kill();
+    }
+
+    /** Kills a device's stream and drops what it received; a sample waiting on it never settles. */
+    close(id) {
+        const stream = this._streams.get(id);
+        if (stream)
+            this._close(id, stream);
+    }
+
+    destroy() {
+        for (const id of [...this._streams.keys()])
+            this.close(id);
+    }
+}
