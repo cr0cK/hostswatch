@@ -38,6 +38,9 @@ headless_reexec() {
     export WORK HL_INSIDE=1 XDG_DATA_HOME=$WORK/data XDG_CONFIG_HOME=$WORK/config
     export XDG_CACHE_HOME=$WORK/cache
     export GSETTINGS_BACKEND=keyfile GTK_A11Y=none
+    # A remote that does not exist keeps the shell off the session's PipeWire, so a microphone in
+    # use on the desktop never shows its privacy indicator in the screenshots.
+    export PIPEWIRE_REMOTE=hostswatch-none
     export GSETTINGS_SCHEMA_DIR=$XDG_DATA_HOME/gnome-shell/extensions/$HL_UUID/schemas
     # The display name stays short: the Wayland socket path must fit in 108 bytes.
     export WAYLAND_DISPLAY=hw-hl-$$

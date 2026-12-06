@@ -117,6 +117,9 @@
   spacing: 8px;
   padding: 1px 0;
 }
+.hostswatch-disks {
+  padding: 1px 0;
+}
 .hostswatch-caption {
   width: 5.5em;
   font-size: 0.9em;
@@ -127,12 +130,16 @@
   padding-top: 4px;
 }
 
-/* The status line when Tailscale is unavailable, and the pin action under an expanded device. */
+/* The status line when Tailscale is unavailable, and the pin button of a device row. */
 .hostswatch-status {
   font-size: 0.9em;
 }
-.hostswatch-pin {
-  padding-left: 2.2em;
+.hostswatch-pin-button {
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.hostswatch-pin-button:hover {
+  background-color: rgba(255, 255, 255, 0.12);
 }
 .hostswatch-pin-icon {
   icon-size: 12px;
