@@ -9,22 +9,28 @@ tracking: "#10"
 
 # Hostswatch — MON2 specification
 
-MON2 builds on MON (`docs/specs/MON.md`) and takes the first step from watching to acting. When a
-device's memory turns red, its details show the processes that hold the most memory, and a button
-opens `htop` on it in a terminal, sorted by memory, where the user can kill a process. Hostswatch
-itself still only reads: the user acts, in the terminal. Every MON rule holds unless a rule below
-changes it.
+MON2 builds on MON (`docs/specs/MON.md`) and takes the first step from watching to acting. Every
+watchable device's details show the processes that hold the most memory, and an **Open htop**
+item opens `htop` on the device in a terminal, sorted by memory, where the user can kill a
+process. Both show at every memory level: when a chip turns red, they are one click away.
+Hostswatch itself still only reads: the user acts, in the terminal. Every MON rule holds unless a
+rule below changes it.
 
 ## Top processes
 
 - The collection script (MON, Sampling) gains a `ps` section, after `df` and before `@@end`:
-  `echo @@ps; ps -eo rss=,pid=,comm= 2>/dev/null | sort -rn | head -n 3`. Only `sh`, `ps`, `sort`,
-  and `head` run: nothing new is installed on a device, and the section adds 3 lines to a sample.
+  `echo @@ps; timeout 2 ps -eo rss=,pid=,comm= 2>/dev/null | sort -rn | head -n 3 | tr -c
+  '[:print:]\n' '?'`, under the script's `LC_ALL=C`. Only `sh`, `timeout`, `ps`, `sort`, `head`,
+  and `tr` run: nothing new is installed on a device, and the section adds 3 lines to a sample.
+  `timeout 2` bounds it as `df` is bounded, so a slow `ps` costs the section, not the sample.
+- `tr` turns every byte that is not printable ASCII into `?`: a process can set any name, and a
+  name that is not valid UTF-8 must not make the whole output unreadable.
 - A process line is `<rss> <pid> <comm>`: the resident set size in KiB, the process ID, and the
-  command name, which can hold spaces (`Web Content`). A line that does not read as two integers
-  then a name is left out.
-- A missing `ps`, or a section with no line that reads, shows the processes line as `n/a`; it
-  never fails the sample, as for every section but `meminfo` (MON, Metrics).
+  command name, which can hold spaces (`Web Content`).
+- When any line of the section does not read as two integers then a name (a BusyBox `ps` that
+  prints `12.3m`, a name holding a newline), the whole section reads as `n/a`: a partial list
+  could name the wrong process first. So does a missing `ps` or an empty section. It never fails
+  the sample, as for every section but `meminfo` (MON, Metrics).
 - The processes are listed one per process, in the order of the section, at most 3. Processes of
   one application (a browser's) are not summed: each line is a process the user can find by its
   PID in `htop`.
@@ -39,31 +45,44 @@ The expanded details of a watchable device (MON, Menu), with the new lines in bo
 1. **Memory**, 2. **Swap**, 3. **Pressure**, as in MON.
 4. **Processes**: one line per top process, in a grid like the disk lines: the command name,
    then the PID in dim text, then the resident size and the percent of `MemTotal`, such as
-   `firefox  4021  4.2 GiB · 13%`. The size and percent
-   are right-aligned on one edge; their numbers are bold, as every number of the details. The
-   name is plain text, never markup, and is ellipsized past 24 characters.
+   `firefox  4021  4.2 GiB · 13%`. The size and percent are right-aligned on one edge; their
+   numbers are bold, as every number of the details. The name is plain text, never markup, and
+   is ellipsized past 24 characters. `Processes n/a` when the section reads as `n/a`.
 5. **CPU**, 6. **Disk** and **I/O**, 7. **Network**, as in MON.
 8. The error and `Updated …` lines, as in MON.
-9. **Open htop**: a button the width of the details (see Opening htop).
 
 The processes come from the latest sample, stale or not: stale values show at 60 % opacity with
-the rest of the details. Before the first sample ends, the details show `Sampling…` and the
-**Open htop** button.
+the rest of the details. Under the details, the **Open htop** item (see Opening htop) shows in
+every state of a watchable device: with values, stale, failed with no values, and while the
+first sample runs (`Sampling…`).
 
 ## Opening htop
 
-- **Open htop** is in the details of every watchable device, this device included, whether its
-  last sample succeeded or failed: an SSH error shows in the terminal, where the user can answer
-  it (a new host key, a password).
-- Activating it closes the menu and opens a terminal window running, for this device,
-  `sh -c <HTOP_SCRIPT>`, and for another device, `ssh -t <name> 'exec sh -c '"'"'<HTOP_SCRIPT>'"'"''`,
-  with the same wrapper as a sample and no option but `-t`: the user's `~/.ssh/config` applies,
-  and the login is interactive, unlike a sample's.
-- `HTOP_SCRIPT` is fixed: `command -v htop >/dev/null 2>&1 && exec htop --sort-key
-  PERCENT_MEM; top -o %MEM 2>/dev/null || exec top`. It runs `htop` sorted by memory; without
-  `htop`, `top` sorted by memory (procps); without that option (BusyBox), plain `top`.
-- In `htop`, <kbd>F9</kbd> or <kbd>k</kbd> on a process, then <kbd>Enter</kbd>, sends it
-  `SIGTERM`. Hostswatch never sends a signal itself.
+- **Open htop** is a menu item under the expanded details of a watchable device, this device
+  included, indented like the details. It shows whatever the last sample did: an SSH error shows
+  in the terminal, where the user can answer it (a new host key, a password).
+- Activating it, by pointer or keyboard, closes the menu as any item does; the terminal is then
+  spawned from an idle callback, so the menu is gone before the window opens.
+- The terminal runs the **program**: `sh -c <HOLD_SCRIPT> hostswatch <command…>`, where the
+  command is, for this device, `sh -c <HTOP_SCRIPT>`, and for another device,
+  `ssh -t -o BatchMode=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no
+  -o PermitLocalCommand=no <name> 'exec sh -c '"'"'<HTOP_SCRIPT>'"'"''`: the forwarding and local
+  command protections of a sample, an interactive login, and the rest of the user's
+  `~/.ssh/config`. A setting there that still conflicts (a `RemoteCommand`) fails in `ssh`, whose
+  error stays on screen.
+- `HOLD_SCRIPT` is fixed: `"$@"; s=$?; [ "$s" -eq 0 ] || { printf '\n%s exited with %s. Press
+  Enter to close.\n' "$1" "$s"; read -r _; }; exit 0`. A failure (`ssh` exits with 255 when it
+  cannot log in) keeps the window open until the user has read it, and the program always exits
+  0, so a terminal that reports its program's status never reads as a failed start.
+- `HTOP_SCRIPT` is fixed: `export LC_ALL=C; command -v htop >/dev/null 2>&1 && exec htop
+  --sort-key PERCENT_MEM; top -o +%MEM 2>/dev/null || exec top`. It runs `htop` sorted by
+  memory; without `htop`, procps `top` sorted by memory, largest first; without that option
+  (BusyBox), plain `top`.
+- To kill a process in `htop`: select it, press <kbd>F9</kbd> or <kbd>k</kbd>, check the signal
+  (`15 SIGTERM`) and that no other process is tagged, then press <kbd>Enter</kbd>. Hostswatch
+  never sends a signal itself.
+- `htop` may save its own settings on the device (`~/.config/htop/htoprc`) when it exits: that
+  is the program the user opened, not a write of Hostswatch.
 - When the window closes, nothing changes in Hostswatch: the next sample shows the new values.
 
 ### Terminal
@@ -80,14 +99,16 @@ the rest of the details. Before the first sample ends, the details show `Samplin
 
 - A **Terminal command** that is set is split like a shell command line
   (`GLib.shell_parse_argv`), and the program is appended to it: `kitty --`, `alacritty -e`,
-  `wezterm start --`. One that does not split, such as an unclosed quote, counts as no terminal.
-- With no terminal (automatic finds none, or the command does not split), the button is
+  `wezterm start --`. One that does not split, such as an unclosed quote, or splits into
+  nothing, counts as no terminal.
+- With no terminal (automatic finds none, or the command does not split), the item is
   insensitive and reads `Open htop: no terminal found`. Preferences says why under the field.
-- A terminal that fails to start (its program missing, or not executable) shows a Shell
-  notification `Hostswatch: could not open a terminal` with the error's message; the menu is
-  already closed.
-- The terminal is spawned as an argument array through `Gio.Subprocess`, detached: Hostswatch
-  neither waits for it nor kills it on disable.
+- The terminal is spawned as an argument array through `Gio.Subprocess`, and its exit is
+  watched without blocking: when it cannot start (missing or not executable), or exits with a
+  status other than 0 (a launcher that found no terminal, such as `xdg-terminal-exec` with no
+  terminal entry), a Shell notification `Hostswatch: could not open a terminal` gives the error's
+  message or the exit status. The next candidate is not tried. Hostswatch never kills it: on
+  disable, the terminal stays open and its exit is no longer watched.
 
 ## Preferences
 
@@ -103,15 +124,16 @@ A **Terminal** group, after **Thresholds**:
 
 MON's rules hold, with these changes:
 
-- The only shell strings stay fixed: the collection script, `HTOP_SCRIPT`, and their
-  wrapper. The device name is an argument of `ssh`, and only a valid SSH target (MON, Device
-  names) gets a button.
+- The only shell strings stay fixed: the collection script, `HOLD_SCRIPT`, `HTOP_SCRIPT`, and
+  their wrapper. The command `HOLD_SCRIPT` runs is passed as its positional arguments, never
+  joined into a string. The device name is an argument of `ssh`, and a remote device gets the
+  item only when its name is a valid SSH target (MON, Device names); this device always does.
 - A sample now also runs `ps`, which reads every process's name: the names are shown in the menu
   and never stored or logged.
 - A process name is shown as plain text: a name such as `<b>x</b>` reads as such, never as
   markup.
 - Opening a terminal is the only action Hostswatch takes on a device, and only when the user
-  activates the button; what the terminal does is the user's.
+  activates the item; what the terminal does is the user's.
 
 ## Out of scope
 
@@ -127,23 +149,28 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
 ### MON2-P1: top processes in the details
 
 **Scope**
-- Spec sections: Top processes, Details (the Processes line; the button is MON2-P2's), Security
-  and privacy (the `ps` and plain-name rules).
+- Spec sections: Top processes, Details (the Processes line; the **Open htop** item is
+  MON2-P2's), Security and privacy (the `ps` and plain-name rules).
 - The `ps` section of the collection script, its parser in `src/parse.js`, the Processes grid in
-  the details, `scripts/fake-collect` answering a `processes` value per target, README (the
-  details table) and `docs/screenshots/menu.png`.
+  the details, `scripts/fake-collect` answering a `processes` value per target (raw lines, so a
+  BusyBox-style `12.3m` or a non-ASCII name goes through the real parser), README (the details
+  table) and `docs/screenshots/menu.png`.
 
 **Temporary restrictions**
-- No **Open htop** button, no **Terminal** preferences group, no `terminal-command` key.
+- No **Open htop** item, no **Terminal** preferences group, no `terminal-command` key.
 
 **Acceptance**
-- Unit tests: a `ps` section with 3 lines, with a name holding spaces, with a line that does not
-  read, empty, and missing; the percent over `MemTotal`.
+- Unit tests: a `ps` section with 3 lines, with a name holding spaces, with one line that does
+  not read (the whole section is `n/a`), empty, and missing; the percent over `MemTotal`.
+- The collection script run for real on this machine (procps): its `ps` section reads as 3
+  processes, largest first; with `ps` replaced by a script that sleeps 5 s, the sample still
+  succeeds within 10 s and the section is `n/a`; with a process renamed to a name holding a
+  byte above 127 (`printf` into `/proc/self/comm`), the sample still reads.
 - `scripts/verify.sh` on GNOME Shell 49 and 51: the details of this device and of a remote
   device list their 3 processes in the section's order, with sizes and percents right-aligned on
   one edge and only the numbers bold; a name `<b>x</b>` reads as written; a device whose `ps`
-  section is empty reads `Processes n/a` and its sample does not fail; stale processes show at
-  60 % opacity.
+  section holds a `12.3m` line reads `Processes n/a` and its sample does not fail; stale
+  processes show at 60 % opacity.
 
 **Technical notes**
 - The grid reuses the disk lines' `Clutter.GridLayout`, with its own columns.
@@ -153,29 +180,42 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
 ### MON2-P2: Open htop in a terminal
 
 **Scope**
-- Spec sections: Details (the button), Opening htop, Terminal, Preferences, Security and privacy
-  (the fixed htop script, the terminal as the only action).
-- `HTOP_SCRIPT`, terminal detection and spawning in a pure module where they can live
-  without GNOME APIs, the button, the notification, the **Terminal** preferences group, the
-  `terminal-command` key, README (Opening htop, with the keys to kill a process).
+- Spec sections: Details (the item), Opening htop, Terminal, Preferences, Security and privacy
+  (the fixed scripts, the terminal as the only action).
+- `HOLD_SCRIPT`, `HTOP_SCRIPT`, terminal choice and the program's argument array in a pure
+  module (the shell-line parser injected, so Node tests it with a stand-in and the Shell with
+  `GLib.shell_parse_argv`), the item, the notification, the **Terminal** preferences group, the
+  `terminal-command` key, README (Opening htop, with the steps to kill a process),
+  `docs/screenshots/menu.png` and `docs/screenshots/preferences.png`.
 
 **Acceptance**
 - Unit tests: the automatic choice for each terminal of the table and for none; a set command
-  split with quotes; an unclosed quote; the argument array for this device and for another.
-- `scripts/verify.sh` on GNOME Shell 49 and 51, with a fake terminal on `PATH` that records its
-  arguments: clicking **Open htop** closes the menu and runs the fake with the exact array for
-  this device and for a remote device; a set **Terminal command** is used instead; with no
-  terminal on `PATH`, the button is insensitive and reads `Open htop: no terminal found`; a set
-  command whose program is missing shows the notification; the preferences group shows the
-  automatic choice in its placeholder.
+  split with quotes; an unclosed quote; a command that splits into nothing; the argument array
+  for this device and for another.
+- `scripts/verify.sh` on GNOME Shell 49 and 51, with fake terminals that record their arguments
+  and `HOSTSWATCH_TERMINAL_PATH` set (see Technical notes), so no terminal of the test host is
+  seen: activating **Open htop** by pointer and by keyboard closes the menu, then runs the fake
+  with the exact array for this device and for a remote device; the item shows while the first
+  sample runs, after a failed first sample, and with stale values; the automatic choice follows
+  the table's order; a set **Terminal command** with quotes is used instead, through the real
+  `GLib.shell_parse_argv`; an unclosed quote and an empty search path make the item insensitive,
+  reading `Open htop: no terminal found`; a set command whose program is missing, and a fake
+  that exits with 1, each show the notification; the preferences group shows the automatic
+  choice in its placeholder and the error under an unclosed quote.
 
 **Prototype**
-- Before writing the button, check on Fedora 43 that `ptyxis --new-window -- <program>`,
-  `gnome-terminal -- <program>`, and `kgx -- <program>` each open a window running the program
-  and close it when the program exits, and that `htop --sort-key PERCENT_MEM` sorts by memory on
-  htop 3. A form that does not hold changes the table in this spec first.
+- Before writing the item, on the owner's graphical session (Fedora 43, GNOME 49): run the real
+  program, held by `HOLD_SCRIPT`, through `gnome-terminal --` for this device and for a remote
+  device of the tailnet, and through `ptyxis --new-window --` on the other machine where it is
+  installed. Check that the window runs it, that `htop --sort-key PERCENT_MEM` sorts by memory
+  (htop 3), that the fallback `top -o +%MEM` does on a device without `htop`, that a failed
+  login keeps the window open until <kbd>Enter</kbd>, and that the window closes when the program
+  exits. A form that does not hold changes this spec first.
 
 **Technical notes**
-- `Gio.Subprocess` with `Gio.SubprocessFlags.NONE`, not waited on; `Main.notifyError(title,
-  body)` for the failure.
-- The menu closes through the item's `activate` signal, as any item that does not keep it open.
+- `HOSTSWATCH_TERMINAL_PATH`, read at enable like the other `HOSTSWATCH_*` variables, replaces
+  `PATH` for the automatic choice only; the headless scenarios set it to a directory of fakes.
+- `Gio.Subprocess` with `Gio.SubprocessFlags.NONE`, its exit watched with `wait_check_async`,
+  whose result after a disable is ignored; `Main.notifyError(title, body)` for the failure.
+- The item is a regular `PopupMenuItem`: its `activate` closes the menu, and the spawn runs from
+  `GLib.idle_add`.
