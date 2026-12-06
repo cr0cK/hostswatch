@@ -42,13 +42,19 @@ the pinned devices.
 
 ![The preferences window](docs/screenshots/preferences.png)
 
-## Install from source
+## Install
+
+Download the zip of the [latest release](https://github.com/cr0cK/hostswatch/releases/latest)
+and install it:
 
 ~~~sh
-git clone https://github.com/cr0cK/hostswatch.git
-cd hostswatch
-make install
+curl -fsSLo /tmp/hostswatch.zip https://github.com/cr0cK/hostswatch/releases/latest/download/hostswatch@cr0ck.github.io.shell-extension.zip
+gnome-extensions install --force /tmp/hostswatch.zip
 ~~~
+
+The same commands update an existing install. For a specific version, replace `latest/download`
+with `download/vX.Y.Z`. To install from a checkout instead, run `make install` from the
+repository root.
 
 Then log out and back in (Wayland), and enable it with `gnome-extensions enable
 hostswatch@cr0ck.github.io`.

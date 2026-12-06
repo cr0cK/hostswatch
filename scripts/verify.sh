@@ -122,11 +122,18 @@ check "the disk gauges line up, and so do the right edges of their sizes" test "
     const x = a => Math.round(a.get_transformed_position()[0]);
     const right = a => Math.round(a.get_transformed_position()[0] + a.get_transformed_size()[0]);
     return lines.length >= 2 && new Set(lines.map(l => x(l.gauge.actor))).size === 1
-        && new Set(lines.map(l => right(l.sizeLabel))).size === 1;
+        && new Set(lines.map(l => right(l.sizeLabel))).size === 1
+        && lines.every(l => Math.round(l.sizeLabel.width) === Math.round(l.sizeLabel.get_preferred_width(-1)[1]));
 })()")" = true
-check "the values put their numbers in bold" test "$(shell_eval "[$DETAILS.memory.text, $DETAILS.cpu.text,
-    $DETAILS.diskLines[0].sizeLabel].every(l => l.clutter_text.use_markup
-    && l.clutter_text.get_layout().get_attributes() !== null)")" = true
+check "the values put each number in bold, and only the numbers" test "$(shell_eval "(() => {
+    const Pango = imports.gi.Pango;
+    const bold = l => l.clutter_text.get_layout().get_attributes().get_attributes()
+        .filter(a => a.as_int()?.value === Pango.Weight.BOLD) // attribute classes are not readable from GJS
+        // Pango indices count UTF-8 bytes, and the values hold '·'.
+        .map(a => new TextDecoder().decode(new TextEncoder().encode(l.text).slice(a.start_index, a.end_index)))
+        .join(',');
+    return [bold($DETAILS.memory.text), bold($DETAILS.cpu.text), bold($DETAILS.diskLines[0].sizeLabel)].join('|');
+})()")" = "13.4,32.0,42%|12%,0.80,0.60,0.50,8|412,952"
 pointer_park
 menu_shot "$SHOTS/menu-details.png"
 pointer_click "$ROW"
@@ -360,6 +367,7 @@ expand nDEV1
 PIN="$ENTRY('nDEV2').row.pinButton"
 pointer_park
 check "an unpinned row hides its pin" test "$(shell_eval "$PIN.opacity")" = 0
+check "and it does not react, so a tap there expands the row" test "$(shell_eval "$PIN.reactive")" = false
 pointer_move_to "$ENTRY('nDEV2').row.nameLabel"
 check "hovering the row shows its pin, dimmed" test "$(shell_eval "$PIN.opacity")" = 170
 menu_shot "$SHOTS/menu-pin-hover.png"
@@ -378,9 +386,27 @@ pointer_click "$PIN"
 sleep 0.5
 check "clicking it again unpins" test "$(pins_ids)" = "@a(ss) []"
 check "and removes its chip" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = false
+pointer_park
+shell_eval "$ENTRY('nDEV2').row.grab_key_focus(); 'ok'" >/dev/null
+sleep 0.2
+check "a focused row shows its pin" test "$(shell_eval "$PIN.opacity")" = 170
+shell_eval "(() => {
+    const keyboard = (global.stage.context?.get_backend?.() ?? Clutter.get_default_backend())
+        .get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+    const t = GLib.get_monotonic_time();
+    keyboard.notify_keyval(t, Clutter.KEY_p, Clutter.KeyState.PRESSED);
+    keyboard.notify_keyval(t + 2000, Clutter.KEY_p, Clutter.KeyState.RELEASED);
+    return 'ok';
+})()" >/dev/null
+sleep 0.5
+check "P on the focused row pins it" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+gsettings reset "$HL_SCHEMA" pinned-devices
+sleep 0.5
+expand nDEV5
 pointer_click "$ENTRY('nDEV5').row"
 sleep 0.3
-check "an offline device's row does not expand" test "$(shell_eval "$HL_EXT._expanded")" = nDEV1
+check "clicking an offline device's row changes nothing, even when it is the expanded one" \
+    test "$(shell_eval "$HL_EXT._expanded")" = nDEV5
 menu_close
 
 begin "Pinned chips: two pinned devices, one critical, sampled with the menu closed" 2

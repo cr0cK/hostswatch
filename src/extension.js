@@ -51,6 +51,7 @@ function wrapLabel(text, params = {}) {
 }
 
 function setBoldNumbers(label, text) {
+    label.text = text; // notifies the accessible name, which set_markup() alone does not
     label.clutter_text.set_markup(boldNumbers(text));
 }
 
@@ -535,16 +536,21 @@ export default class HostswatchExtension extends Extension {
         });
         // Pinned: always shown. Not pinned: shown dimmed while the row is hovered or focused, and
         // not at all once the top bar is full. A click toggles the pin and leaves the row as it is.
+        // The Shell's focus moves from row to row and never into one, so the keyboard pins with P
+        // on the focused row.
         row.pinButton = new St.Button({
-            style_class: 'hostswatch-pin-button', can_focus: true, y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'hostswatch-pin-button', can_focus: false, y_align: Clutter.ActorAlign.CENTER,
             child: new St.Icon({icon_name: 'view-pin-symbolic', style_class: 'popup-menu-icon hostswatch-pin-icon'}),
         });
         row.pinButton.connect('clicked', () => this._togglePin(device.id));
-        for (const [actor, signal] of [
-            [row, 'notify::hover'], [row, 'notify::active'], [row.pinButton, 'notify::hover'],
-            [row.pinButton, 'key-focus-in'], [row.pinButton, 'key-focus-out'],
-        ])
-            actor.connect(signal, () => this._renderPinButton(row));
+        row.connect('key-press-event', (_actor, event) => {
+            if (![Clutter.KEY_p, Clutter.KEY_P].includes(event.get_key_symbol()) || !row.pinButton.reactive)
+                return Clutter.EVENT_PROPAGATE;
+            this._togglePin(device.id);
+            return Clutter.EVENT_STOP;
+        });
+        for (const signal of ['notify::hover', 'key-focus-in', 'key-focus-out'])
+            row.connect(signal, () => this._renderPinButton(row));
         row.spacer = new St.Widget({x_expand: true});
         row.gauge = new Gauge('hostswatch-mini-gauge', false);
         row.valueLabel = new St.Label({style_class: 'hostswatch-row-value', y_align: Clutter.ActorAlign.CENTER});
@@ -554,8 +560,8 @@ export default class HostswatchExtension extends Extension {
         for (const child of children)
             row.add_child(child);
         row.onActivate(() => {
-            // Only a watchable device has details to show; any row collapses.
-            if (this._expanded !== device.id && !row.device.watchable)
+            // Only a watchable device has details to show.
+            if (!row.device.watchable)
                 return;
             this._expanded = this._expanded === device.id ? null : device.id;
             this._render();
@@ -706,9 +712,10 @@ export default class HostswatchExtension extends Extension {
         const {device, pinButton} = row;
         pinButton.visible = !device.local;
         const full = !device.pinned && this._pins().length >= MAX_PINS;
-        const hovered = row.hover || row.active || pinButton.hover || pinButton.has_key_focus();
-        pinButton.reactive = pinButton.can_focus = !full;
-        pinButton.opacity = device.pinned ? 255 : hovered && !full ? DIM_OPACITY : 0;
+        const hovered = row.hover || row.has_key_focus();
+        // Reactive only while shown, so a tap on the blank slot of a row still expands it.
+        pinButton.reactive = device.pinned || (hovered && !full);
+        pinButton.opacity = device.pinned ? 255 : pinButton.reactive ? DIM_OPACITY : 0;
         pinButton.accessible_name = device.pinned ? 'Unpin from top bar' : 'Pin to top bar';
     }
 

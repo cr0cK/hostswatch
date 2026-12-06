@@ -234,16 +234,18 @@ The expanded details of a watchable device, each line in this order:
    stale values are shown (`Updated just now` under a minute). Stale values in the details are at 60 % opacity.
 
 The numbers of lines 1 to 6 are bold (a percent sign with its number), and their words and units
-stay regular, so the values read at a glance. Before the first sample of a watchable device
+stay regular, so the values read at a glance; at the critical level the memory line is bold in
+full, as its red already says. Before the first sample of a watchable device
 ends, the details show `Sampling…`.
 
 ## Pinning
 
 - Every row but this device's has a pin button after the name. A pinned device's pin always
   shows; an unpinned device's pin shows dimmed while its row is hovered or focused, and is
-  hidden otherwise. Clicking the pin pins or unpins the device and leaves the rows as they were
-  (it neither expands nor collapses one). Its accessible name is `Pin to top bar` or `Unpin from
-  top bar`. Pinning adds the device at the end of the pin order; unpinning removes it. With 5
+  hidden otherwise; a hidden pin does not react, so a tap there expands the row. Clicking the pin
+  pins or unpins the device and leaves the rows as they were (it neither expands nor collapses
+  one). From the keyboard, <kbd>P</kbd> on a focused row does the same. Its accessible name is
+  `Pin to top bar` or `Unpin from top bar`. Pinning adds the device at the end of the pin order; unpinning removes it. With 5
   devices pinned, an unpinned device's pin stays hidden and does not react. The menu stays open
   and the top bar updates at once.
 - Pins are stored as `(ID, name)` pairs; the stored name is refreshed when the list shows a new
