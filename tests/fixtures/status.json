@@ -1,0 +1,78 @@
+{
+  "BackendState": "Running",
+  "Self": {
+    "ID": "nSELF",
+    "HostName": "atlas",
+    "DNSName": "atlas.tail1234.ts.net.",
+    "OS": "linux",
+    "Online": true
+  },
+  "Peer": {
+    "k1": {
+      "ID": "nDEV1",
+      "HostName": "agent-01",
+      "DNSName": "agent-01.tail1234.ts.net.",
+      "OS": "linux",
+      "TailscaleIPs": [
+        "100.64.1.1"
+      ],
+      "Online": true,
+      "LastSeen": "2026-12-03T10:00:00Z"
+    },
+    "k2": {
+      "ID": "nDEV2",
+      "HostName": "nas",
+      "DNSName": "nas.tail1234.ts.net.",
+      "OS": "linux",
+      "TailscaleIPs": [
+        "100.64.1.2"
+      ],
+      "Online": true,
+      "LastSeen": "2026-12-03T10:00:00Z"
+    },
+    "k3": {
+      "ID": "nDEV3",
+      "HostName": "build-box",
+      "DNSName": "build-box.tail1234.ts.net.",
+      "OS": "linux",
+      "TailscaleIPs": [
+        "100.64.1.3"
+      ],
+      "Online": true,
+      "LastSeen": "2026-12-03T10:00:00Z"
+    },
+    "k4": {
+      "ID": "nDEV4",
+      "HostName": "pixel",
+      "DNSName": "pixel.tail1234.ts.net.",
+      "OS": "android",
+      "TailscaleIPs": [
+        "100.64.1.4"
+      ],
+      "Online": true,
+      "LastSeen": "2026-12-03T10:00:00Z"
+    },
+    "k5": {
+      "ID": "nDEV5",
+      "HostName": "old-laptop",
+      "DNSName": "old-laptop.tail1234.ts.net.",
+      "OS": "linux",
+      "TailscaleIPs": [
+        "100.64.1.5"
+      ],
+      "Online": false,
+      "LastSeen": "2026-12-03T10:00:00Z"
+    },
+    "k6": {
+      "ID": "nDEV6",
+      "HostName": "My Mac",
+      "DNSName": "",
+      "OS": "macOS",
+      "TailscaleIPs": [
+        "100.64.1.6"
+      ],
+      "Online": true,
+      "LastSeen": "2026-12-03T10:00:00Z"
+    }
+  }
+}

@@ -112,10 +112,18 @@ export class Sampler {
         this._pump();
     }
 
-    /** Kills a device's sample, removes its timer, and forgets its values and rate baseline. */
+    /**
+     * Kills a device's sample, removes its timer, and forgets its values and rate baseline; a
+     * device that stays a target is sampled again at once.
+     */
     forget(id) {
         this._stop(id);
         this._devices.delete(id);
+        // A device that stays a target starts over: a first sample, at once.
+        if (!this._destroyed && this._targets.includes(id)) {
+            this._queue.add(id);
+            this._pump();
+        }
     }
 
     /**

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared by scripts/screenshots.sh and scripts/verify.sh: runs the checkout in a headless GNOME
 # Shell on a private D-Bus session, with scripts/fake-collect in place of every collection
-# command, and drives it through org.gnome.Shell.Eval and org.gnome.Shell.Screenshot. Nothing
+# command (`sh` and `ssh`) and scripts/fake-tailscale in place of the Tailscale CLI, and drives it through org.gnome.Shell.Eval and org.gnome.Shell.Screenshot. Nothing
 # here touches the real settings, a real device, or the running desktop session.
 #
 # Usage, at the top of a script:
@@ -45,6 +45,10 @@ headless_reexec() {
     export HOSTSWATCH_FAKE_DIR=$WORK/fake
     export HOSTSWATCH_LOCAL_COMMAND=$HL_ROOT/scripts/fake-collect HOSTSWATCH_LOCAL_NAME=atlas
     mkdir -p "$WORK/bin" "$HOSTSWATCH_FAKE_DIR"
+    # The fakes come first on PATH, so no run reaches a real tailnet or device.
+    ln -s "$HL_ROOT/scripts/fake-collect" "$WORK/bin/ssh"
+    ln -s "$HL_ROOT/scripts/fake-tailscale" "$WORK/bin/tailscale"
+    export PATH=$WORK/bin:$PATH
     exec dbus-run-session -- "$0" "$@"
 }
 
@@ -60,7 +64,20 @@ headless_cleanup() {
 # and the TARGET.sleep, TARGET.fail, TARGET.hold, and TARGET.bad files of scripts/fake-collect.
 fake_reset() {
     rm -f "$HOSTSWATCH_FAKE_DIR"/*
+    cp "$HL_ROOT/tests/fixtures/status.json" "$HOSTSWATCH_FAKE_DIR/status.json"
     : >"$HOSTSWATCH_FAKE_DIR/calls.log"
+}
+
+# fake_status JSON: replaces what `tailscale status --json` prints, edited by a Python expression
+# on `d`, the fixture, such as "d['Peer']['k2']['Online'] = False".
+fake_status() {
+    python3 - "$HOSTSWATCH_FAKE_DIR/status.json" "$1" <<'PY'
+import json, sys
+path, code = sys.argv[1], sys.argv[2]
+d = json.load(open(path))
+exec(code)
+json.dump(d, open(path, 'w'))
+PY
 }
 
 # fake_values TARGET JSON: the values a device answers, over the fake's defaults.

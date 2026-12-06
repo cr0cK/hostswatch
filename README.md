@@ -1,19 +1,24 @@
 # Hostswatch
 
 A GNOME Shell extension that keeps the memory of your machines in sight from the top bar. It
-reads CPU, memory, disk, and network from `/proc` on this device, and turns a device's chip amber,
-then red, before memory pressure takes it down.
+reads CPU, memory, disk, and network from `/proc` on this device and, over SSH, on the Linux
+devices of your [Tailscale](https://tailscale.com) network, with nothing to install on them. A
+device's chip turns amber, then red, before memory pressure takes it down.
 
 ![The top bar chip at a normal, warning, and critical level](docs/screenshots/top-bar.png)
 
-Requires GNOME Shell 49, 50, or 51 on Linux.
+Requires GNOME Shell 49, 50, or 51 on Linux. For other devices: the `tailscale` CLI, and an SSH
+login by key to each device, by its short name (MagicDNS on, so `ssh nas` works).
 
 ## What it shows
 
 - **Top bar**: a chip per device: a vertical memory gauge, the device name, and the memory used
   percent. It turns amber at the memory warning threshold (80 % by default) or when memory
   pressure reaches 10 %, and becomes a red pill at the critical threshold (90 %) or 40 % pressure.
-- **Menu**: click the chip to see the device's details.
+  Pin up to five devices from the menu; the chips that do not fit the top bar fold into a `+N`
+  chip, which turns red when one of them is critical.
+- **Menu**: every device of the tailnet, this device first, then the pinned ones. Click a chip to
+  open the menu on its device; click a row to see its details.
 
 | Line | Value |
 |---|---|
@@ -31,7 +36,8 @@ were last updated.
 
 ## Preferences
 
-Show this device in the top bar, the refresh interval (5 s by default), and the four thresholds.
+Show this device in the top bar, the refresh interval (5 s by default), the four thresholds, and
+the pinned devices.
 
 ![The preferences window](docs/screenshots/preferences.png)
 
@@ -46,10 +52,18 @@ make install
 Then log out and back in (Wayland), and enable it with `gnome-extensions enable
 hostswatch@cr0ck.github.io`.
 
+## SSH
+
+Hostswatch logs in with `ssh <name>` in batch mode, so your `~/.ssh/config` applies; it never
+answers a prompt, never accepts a new host key, and never forwards your agent. A device whose host
+key is unknown shows `host key`: connect once with `ssh <name>` in a terminal. One connection per
+device is shared between samples, and closes 2 minutes after the last one. Devices shared in from
+another tailnet and VPN relays are never logged into.
+
 ## Privacy
 
-Hostswatch only reads: it runs `sh -c` with a fixed script that reads `/proc` and runs `df`, and
-stores nothing but its preferences.
+Hostswatch only reads: it runs `sh -c` with a fixed script that reads `/proc` and runs `df`,
+locally or over SSH, calls `tailscale status`, and stores nothing but its preferences.
 
 ## Contributing
 

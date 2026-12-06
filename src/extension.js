@@ -10,6 +10,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
+import {
+    deviceList, isSshTarget, MAX_PINS, normalizePins, pinDevice, readStatus, renamePins, unpinDevice,
+} from './devices.js';
 import {sampleError} from './errors.js';
 import {
     formatPercent, formatPressure, formatRate, formatUsedOf, formatUsedSlash, relativeTime,
@@ -20,8 +23,18 @@ import {COLLECT_SCRIPT, parseSample} from './parse.js';
 import {CommandRunner} from './runner.js';
 import {Sampler} from './sampler.js';
 
-const LOCAL_ID = 'local';
+// Pixels kept free between the chips and the clock, and between two chips.
+const CHIP_MARGIN = 12;
+const CHIP_SPACING = 6;
 const SAMPLE_TIMEOUT_SECONDS = 10;
+const STATUS_TIMEOUT_SECONDS = 10;
+const STATUS_INTERVAL_SECONDS = 30;
+// Every SSH setting not listed here comes from the user's ~/.ssh/config for the device's name.
+const SSH_OPTIONS = [
+    '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=5',
+    '-o', 'ServerAliveCountMax=2', '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no',
+    '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no', '-o', 'UpdateHostKeys=no',
+];
 const LIST_HEIGHT = 480;
 const NAME_MAX_CHARS = 12;
 const STALE_OPACITY = 153;
@@ -201,6 +214,13 @@ export default class HostswatchExtension extends Extension {
         const hostName = GLib.getenv('HOSTSWATCH_LOCAL_NAME') || GLib.get_host_name() || 'localhost';
         this._localName = hostName.split('.')[0].toLowerCase();
         this._localCommand = GLib.getenv('HOSTSWATCH_LOCAL_COMMAND') || CommandRunner.find('sh');
+        this._ssh = CommandRunner.find('ssh');
+        this._tailscale = CommandRunner.find('tailscale');
+        this._controlOptions = this._controlMaster();
+        this._status = {reason: null, peers: []};
+        this._statusReading = null;
+        this._statusTimer = 0;
+        this._list = null;
         this._expanded = null;
         this._menuOpen = false;
         this._renderId = 0;
@@ -225,9 +245,20 @@ export default class HostswatchExtension extends Extension {
         });
         this._updateTargets();
         this._render();
+        this._readStatus();
     }
 
     disable() {
+        for (const [object, id] of this._panelSignals ?? [])
+            object.disconnect(id);
+        this._panelSignals = null;
+        if (this._fitId)
+            GLib.Source.remove(this._fitId);
+        this._fitId = 0;
+        if (this._statusTimer)
+            GLib.Source.remove(this._statusTimer);
+        this._statusTimer = 0;
+        this._statusReading = null;
         if (this._settingsId)
             this._settings.disconnect(this._settingsId);
         this._settingsId = 0;
@@ -250,14 +281,89 @@ export default class HostswatchExtension extends Extension {
         this._settings = null;
     }
 
-    /** The devices, in menu order. P1 watches this device only. */
-    _devices() {
-        return [{id: LOCAL_ID, name: this._localName, local: true, online: true, watchable: true}];
+    /**
+     * The options that share one SSH connection per device, in a directory of the runtime
+     * directory; none when it cannot be created, and each sample then logs in anew.
+     */
+    _controlMaster() {
+        const directory = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'hostswatch']);
+        if (GLib.mkdir_with_parents(directory, 0o700) !== 0)
+            return [];
+        return ['-o', 'ControlMaster=auto', '-o', `ControlPath=${directory}/%C`, '-o', 'ControlPersist=120'];
     }
 
-    /** The devices that get a chip, in top bar order. */
+    _pins() {
+        return normalizePins(this._settings.get_value('pinned-devices').deepUnpack());
+    }
+
+    _setPins(pins) {
+        this._settings.set_value('pinned-devices', new GLib.Variant('a(ss)', pins));
+    }
+
+    /** The devices, in menu order. */
+    _devices() {
+        return deviceList(this._status, this._localName, this._pins());
+    }
+
+    /**
+     * The devices that get a chip, in top bar order: this device when shown, then the pins. A pin
+     * not in the list keeps its stored name, and has no values.
+     */
     _chipDevices() {
-        return this._settings.get_boolean('show-this-device') ? this._devices().filter(d => d.local) : [];
+        const devices = this._devices();
+        const chips = this._settings.get_boolean('show-this-device') ? [devices[0]] : [];
+        for (const [id, name] of this._pins()) {
+            chips.push(devices.find(d => d.id === id) ?? {
+                id, name, local: false, online: false, watchable: false, pinned: true, absent: true,
+            });
+        }
+        return chips;
+    }
+
+    /** Reads the device list, every 30 seconds and when the menu opens, one read at a time. */
+    _readStatus() {
+        if (!this._runner || this._statusReading)
+            return;
+        if (this._statusTimer)
+            GLib.Source.remove(this._statusTimer);
+        this._statusTimer = 0;
+        const handle = this._tailscale
+            ? this._runner.start([this._tailscale, 'status', '--json'], STATUS_TIMEOUT_SECONDS)
+            : {result: Promise.resolve({missing: true})};
+        this._statusReading = handle;
+        handle.result.then(reply => {
+            if (this._statusReading !== handle)
+                return;
+            this._statusReading = null;
+            const status = readStatus(reply);
+            this._status = status.reason ? {reason: status.reason, peers: []} : {reason: null, ...status};
+            this._statusTimer = GLib.timeout_add_seconds(
+                GLib.PRIORITY_DEFAULT, STATUS_INTERVAL_SECONDS, () => {
+                    this._statusTimer = 0;
+                    this._readStatus();
+                    return GLib.SOURCE_REMOVE;
+                });
+            this._devicesChanged();
+        });
+    }
+
+    /** After a new device list: refreshes the stored pin names, forgets the devices gone, samples. */
+    _devicesChanged() {
+        const devices = this._devices();
+        const pins = this._pins();
+        const renamed = renamePins(pins, devices);
+        if (renamed !== pins)
+            this._setPins(renamed);
+        // A device that stops being watchable, or changes its name (another SSH target), forgets
+        // its values; a sample still running against the old name is killed.
+        const watchable = new Map(devices.filter(d => d.watchable).map(d => [d.id, d.name]));
+        for (const [id, name] of this._known ?? []) {
+            if (watchable.get(id) !== name)
+                this._sampler.forget(id);
+        }
+        this._known = watchable;
+        this._updateTargets();
+        this._render();
     }
 
     _updateTargets() {
@@ -270,16 +376,23 @@ export default class HostswatchExtension extends Extension {
 
     _collect(id) {
         const device = this._devices().find(d => d.id === id);
-        const handle = this._runner.start([this._localCommand, '-c', COLLECT_SCRIPT], SAMPLE_TIMEOUT_SECONDS);
+        const remote = device && !device.local;
+        const argv = remote
+            ? [this._ssh, ...SSH_OPTIONS, ...this._controlOptions, device.name, `exec sh -c '${COLLECT_SCRIPT}'`]
+            : [this._localCommand, '-c', COLLECT_SCRIPT];
+        const handle = this._runner.start(argv, SAMPLE_TIMEOUT_SECONDS);
         const result = handle.result.then(reply => {
-            if (reply.missing)
+            if (reply.missing && !remote)
                 reply = {...reply, missing: false, spawnError: 'sh not found'};
             if (!reply.timedOut && !reply.killed && reply.exitCode === 0) {
                 const sample = parseSample(reply.stdout);
                 if (sample)
                     return {sample};
             }
-            return {error: sampleError(reply, device?.name ?? id)};
+            // A dead shared connection (after a suspend, a network change) would fail the retry too.
+            if (remote && this._controlOptions.length && (reply.timedOut || reply.exitCode === 255))
+                this._runner?.start([this._ssh, ...this._controlOptions, '-O', 'exit', device.name], 5);
+            return {error: sampleError(reply, device?.name ?? id, remote)};
         });
         return {result, kill: handle.kill};
     }
@@ -311,11 +424,26 @@ export default class HostswatchExtension extends Extension {
             gicon: Gio.FileIcon.new(Gio.File.new_for_path(`${this.path}/hostswatch-symbolic.svg`)),
             style_class: 'system-status-icon',
         });
+        // The chips that do not fit the top bar fold into this one, colored by their worst level.
+        this._more = new St.BoxLayout({style_class: 'hostswatch-chip hostswatch-more', y_align: Clutter.ActorAlign.CENTER});
+        this._moreLabel = new St.Label({style_class: 'hostswatch-chip-value', y_align: Clutter.ActorAlign.CENTER});
+        this._more.add_child(this._moreLabel);
         box.add_child(this._chipBox);
+        box.add_child(this._more);
         box.add_child(this._icon);
         this._indicator.add_child(box);
         this._chips = new Map();
         Main.panel.addToStatusArea(this.uuid, this._indicator, 0, 'right');
+        // The room left for the chips changes with the screen, the clock, and the other indicators.
+        this._panelSignals = [
+            [Main.panel, Main.panel.connect('notify::width', () => this._queueFit())],
+            [Main.panel._centerBox, Main.panel._centerBox.connect('notify::width', () => this._queueFit())],
+            [Main.panel._rightBox, Main.panel._rightBox.connect('child-added', () => this._queueFit())],
+            [Main.panel._rightBox, Main.panel._rightBox.connect('child-removed', () => this._queueFit())],
+            // An indicator that grows or hides changes the room too; the fit is idempotent, so the
+            // width change it causes itself settles at once.
+            [Main.panel._rightBox, Main.panel._rightBox.connect('notify::width', () => this._queueFit())],
+        ];
         this._indicator.menu.connect('open-state-changed', (_menu, open) => {
             if (!this._sampler)
                 return;
@@ -325,6 +453,8 @@ export default class HostswatchExtension extends Extension {
                 if (chosen)
                     this._expanded = chosen;
             }
+            if (open)
+                this._readStatus();
             this._updateTargets();
             if (open)
                 this._sampler.menuOpened();
@@ -355,6 +485,10 @@ export default class HostswatchExtension extends Extension {
     _buildMenu() {
         const menu = this._indicator.menu;
         menu.box.add_style_class_name('hostswatch-menu');
+        this._statusItem = new PopupMenu.PopupBaseMenuItem({activate: false, hover: false, can_focus: false});
+        this._statusLabel = wrapLabel('', {style_class: 'hostswatch-status'});
+        this._statusItem.add_child(this._statusLabel);
+        menu.addMenuItem(this._statusItem);
         this._listSection = new PopupMenu.PopupMenuSection();
         this._list = new PopupMenu.PopupMenuSection();
         this._scroll = new St.ScrollView({
@@ -384,10 +518,16 @@ export default class HostswatchExtension extends Extension {
             text: 'this device', opacity: DIM_OPACITY, style_class: 'hostswatch-this',
             y_align: Clutter.ActorAlign.CENTER,
         });
+        row.pinIcon = new St.Icon({
+            icon_name: 'view-pin-symbolic', style_class: 'popup-menu-icon hostswatch-pin-icon',
+            opacity: DIM_OPACITY, y_align: Clutter.ActorAlign.CENTER,
+        });
         row.spacer = new St.Widget({x_expand: true});
         row.gauge = new Gauge('hostswatch-mini-gauge', false);
         row.valueLabel = new St.Label({style_class: 'hostswatch-row-value', y_align: Clutter.ActorAlign.CENTER});
-        const children = [row.dot, row.nameLabel, row.thisLabel, row.spacer, row.gauge.actor, row.valueLabel];
+        const children = [
+            row.dot, row.nameLabel, row.thisLabel, row.pinIcon, row.spacer, row.gauge.actor, row.valueLabel,
+        ];
         for (const child of children)
             row.add_child(child);
         row.onActivate(() => {
@@ -395,9 +535,14 @@ export default class HostswatchExtension extends Extension {
             this._render();
         });
         const details = new Details();
+        const pin = new KeepOpenMenuItem({style_class: 'hostswatch-pin'});
+        pin.label = new St.Label({y_align: Clutter.ActorAlign.CENTER});
+        pin.add_child(pin.label);
+        pin.onActivate(() => this._togglePin(device.id));
         this._list.addMenuItem(row);
         this._list.addMenuItem(details.item);
-        entry = {row, details};
+        this._list.addMenuItem(pin);
+        entry = {row, details, pin};
         this._entries.set(device.id, entry);
         return entry;
     }
@@ -440,13 +585,68 @@ export default class HostswatchExtension extends Extension {
         });
         this._chipBox.visible = devices.length > 0;
         this._icon.visible = devices.length === 0;
+        this._fitChips();
+    }
+
+    _queueFit() {
+        if (this._fitId)
+            return;
+        this._fitId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._fitId = 0;
+            this._fitChips();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    /**
+     * Shows the chips that fit in the right half of the top bar, in order, and folds the rest into
+     * the `+N` chip. The first chip always shows.
+     */
+    _fitChips() {
+        if (!this._indicator)
+            return;
+        const panel = Main.panel;
+        const others = panel._rightBox.get_children()
+            .filter(child => child !== this._indicator.container)
+            .reduce((sum, child) => sum + (child.visible ? child.width : 0), 0);
+        const padding = this._indicator.width - this._indicator.get_child_at_index(0).width;
+        let room = (panel.width - panel._centerBox.width) / 2 - others - Math.max(0, padding) - CHIP_MARGIN;
+        const devices = this._chipDevices();
+        const chips = devices.map(device => this._chips.get(device.id)).filter(Boolean);
+        const widths = chips.map(chip => chip.actor.get_preferred_width(-1)[1] + CHIP_SPACING);
+        const fits = widths.reduce((sum, width) => sum + width, 0) <= room;
+        let shown = fits ? chips.length : 0;
+        if (!fits) {
+            this._moreLabel.text = `+${chips.length}`;
+            room -= this._more.get_preferred_width(-1)[1] + CHIP_SPACING;
+            for (const width of widths) {
+                if (shown > 0 && width > room)
+                    break;
+                room -= width;
+                shown++;
+            }
+        }
+        chips.forEach((chip, index) => (chip.actor.visible = index < shown));
+        const hidden = devices.slice(shown);
+        this._more.visible = hidden.length > 0;
+        this._moreLabel.text = `+${hidden.length}`;
+        const levels = hidden.map(device => (device.watchable ? this._view(device).level : null));
+        setLevelClass(this._more, ['critical', 'warning'].find(level => levels.includes(level)) ?? null);
     }
 
     _renderChip(chip, device) {
-        const {state, memory, level} = this._view(device);
-        const name = device.name.length > NAME_MAX_CHARS
-            ? `${device.name.slice(0, NAME_MAX_CHARS - 1)}…` : device.name;
+        const characters = Array.from(device.name);
+        const name = characters.length > NAME_MAX_CHARS
+            ? `${characters.slice(0, NAME_MAX_CHARS - 1).join('')}…` : device.name;
         chip.name.text = name;
+        if (!device.watchable) {
+            setLevelClass(chip.actor, null);
+            chip.gauge.set(0, null);
+            chip.value.text = device.absent || device.online ? '—' : 'off';
+            chip.actor.opacity = 255;
+            return;
+        }
+        const {state, memory, level} = this._view(device);
         setLevelClass(chip.actor, level);
         if (memory) {
             chip.gauge.set(memory.percent, level);
@@ -459,14 +659,47 @@ export default class HostswatchExtension extends Extension {
     }
 
     _renderMenu() {
+        this._statusItem.visible = this._status.reason !== null;
+        this._statusLabel.text = this._status.reason ? `Tailscale unavailable: ${this._status.reason}` : '';
         const devices = this._devices();
+        const listed = new Set(devices.map(d => d.id));
+        for (const [id, entry] of this._entries) {
+            if (!listed.has(id)) {
+                entry.row.destroy();
+                entry.details.item.destroy();
+                entry.pin.destroy();
+                this._entries.delete(id);
+            }
+        }
+        if (this._expanded && !listed.has(this._expanded))
+            this._expanded = null;
         devices.forEach((device, index) => {
-            const {row, details} = this._entry(device);
-            this._list.moveMenuItem(row, index * 2);
-            this._list.moveMenuItem(details.item, index * 2 + 1);
+            const {row, details, pin} = this._entry(device);
+            this._list.moveMenuItem(row, index * 3);
+            this._list.moveMenuItem(details.item, index * 3 + 1);
+            this._list.moveMenuItem(pin, index * 3 + 2);
             this._renderRow(row, device);
             this._renderDetails(details, device);
+            this._renderPin(pin, device);
         });
+    }
+
+    _renderPin(pin, device) {
+        pin.visible = this._expanded === device.id && !device.local;
+        if (!pin.visible)
+            return;
+        const full = !device.pinned && this._pins().length >= MAX_PINS;
+        pin.label.text = device.pinned ? 'Unpin from top bar'
+            : full ? 'Top bar full: unpin a device first' : 'Pin to top bar';
+        pin.setSensitive(!full);
+    }
+
+    _togglePin(id) {
+        const device = this._devices().find(d => d.id === id);
+        if (!device || device.local)
+            return;
+        const pins = this._pins();
+        this._setPins(device.pinned ? unpinDevice(pins, id) : pinDevice(pins, id, device.name));
     }
 
     _renderRow(row, device) {
@@ -474,13 +707,25 @@ export default class HostswatchExtension extends Extension {
         row.dot.style_class = `hostswatch-dot ${device.online ? 'hostswatch-online' : 'hostswatch-offline'}`;
         row.nameLabel.text = device.name;
         row.thisLabel.visible = device.local;
+        row.pinIcon.visible = device.pinned;
         row.valueLabel.remove_style_class_name('hostswatch-row-error');
-        row.valueLabel.opacity = 255;
-        if (state.error) {
+        row.valueLabel.opacity = DIM_OPACITY;
+        if (!device.watchable) {
+            row.gauge.actor.visible = false;
+            if (!device.online) {
+                row.valueLabel.text = device.lastSeen === null ? 'last seen unknown'
+                    : `last seen ${relativeTime((Date.now() - device.lastSeen) / 1000)}`;
+            } else {
+                row.valueLabel.text = device.shared ? 'shared device'
+                    : isSshTarget(device.name) ? device.os || 'unknown OS' : 'no SSH name';
+            }
+        } else if (state.error) {
+            row.valueLabel.opacity = 255;
             row.gauge.actor.visible = false;
             row.valueLabel.text = state.error.short;
             row.valueLabel.add_style_class_name('hostswatch-row-error');
         } else if (memory) {
+            row.valueLabel.opacity = 255;
             row.gauge.actor.visible = true;
             row.gauge.set(memory.percent, level);
             row.valueLabel.text = formatUsedSlash(memory.used, memory.total);
@@ -495,7 +740,7 @@ export default class HostswatchExtension extends Extension {
     }
 
     _renderDetails(details, device) {
-        const expanded = this._expanded === device.id;
+        const expanded = this._expanded === device.id && device.watchable;
         details.item.visible = expanded;
         if (!expanded)
             return;
