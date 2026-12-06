@@ -634,10 +634,10 @@ export default class HostswatchExtension extends Extension {
         row.valueLabel.opacity = DIM_OPACITY;
         if (!device.watchable) {
             row.gauge.actor.visible = false;
-            if (!device.online)
-                row.valueLabel.text = `last seen ${relativeTime((Date.now() - device.lastSeen) / 1000)}`;
-            else
-                row.valueLabel.text = isSshTarget(device.name) ? device.os || 'unknown OS' : 'no SSH name';
+            if (!device.online) {row.valueLabel.text = `last seen ${relativeTime((Date.now() - device.lastSeen) / 1000)}`;} else {
+                row.valueLabel.text = device.shared ? 'shared device'
+                    : isSshTarget(device.name) ? device.os || 'unknown OS' : 'no SSH name';
+            }
         } else if (state.error) {
             row.valueLabel.opacity = 255;
             row.gauge.actor.visible = false;

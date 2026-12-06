@@ -17,6 +17,13 @@ export function isSshTarget(name) {
     return SSH_TARGET.test(name);
 }
 
+/** What follows the first label of a DNS name: the tailnet's domain, or '' without one. */
+function dnsSuffix(name) {
+    if (typeof name !== 'string' || !name.includes('.'))
+        return '';
+    return name.slice(name.indexOf('.') + 1).toLowerCase();
+}
+
 function lastSeen(value) {
     if (typeof value !== 'string' || value === ZERO_TIME)
         return null;
@@ -43,6 +50,7 @@ export function readStatus(result) {
     if (isObject(status) && typeof status.BackendState === 'string' && status.BackendState !== 'Running')
         return {reason: `Tailscale is ${status.BackendState}`};
     if (result.exitCode === 0 && isObject(status) && isObject(status.Self) && status.BackendState === 'Running') {
+        const tailnet = dnsSuffix(status.Self.DNSName);
         const peers = [];
         for (const peer of Object.values(isObject(status.Peer) ? status.Peer : {})) {
             if (!isObject(peer) || typeof peer.ID !== 'string' || !peer.ID)
@@ -53,6 +61,9 @@ export function readStatus(result) {
                 os: typeof peer.OS === 'string' ? peer.OS : '',
                 online: peer.Online === true,
                 lastSeen: lastSeen(peer.LastSeen),
+                // A device shared in from another tailnet belongs to someone else: never logged into.
+                shared: peer.ShareeNode === true ||
+                    (tailnet !== '' && ![tailnet, ''].includes(dnsSuffix(peer.DNSName))),
             });
         }
         return {self: {id: status.Self.ID ?? null, name: deviceName(status.Self)}, peers};
@@ -72,12 +83,12 @@ function byName(a, b) {
  * watchable ones, the other online ones, then the offline ones, by name within each group.
  * `status` is what readStatus returned; `localName` names this device when Tailscale fails;
  * `pins` is the pinned [id, name] pairs. Each device is {id, name, local, online, os, lastSeen,
- * watchable, pinned}; this device's id is always LOCAL_ID.
+ * shared, watchable, pinned}; this device's id is always LOCAL_ID.
  */
 export function deviceList(status, localName, pins) {
     const local = {
         id: LOCAL_ID, name: status.self?.name || localName, local: true, online: true, os: 'linux',
-        lastSeen: null, watchable: true, pinned: false,
+        lastSeen: null, shared: false, watchable: true, pinned: false,
     };
     const pinOrder = new Map(pins.map(([id], index) => [id, index]));
     const peers = (status.peers ?? [])
@@ -85,7 +96,7 @@ export function deviceList(status, localName, pins) {
         .map(peer => ({
             ...peer,
             local: false,
-            watchable: peer.online && peer.os === 'linux' && isSshTarget(peer.name),
+            watchable: peer.online && peer.os === 'linux' && !peer.shared && isSshTarget(peer.name),
             pinned: pinOrder.has(peer.id),
         }));
     const group = device => {

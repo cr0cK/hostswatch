@@ -32,7 +32,9 @@ test('reads the device list', () => {
     assert.equal(status.self.name, 'atlas');
     assert.equal(status.peers.length, 6);
     const nas = status.peers.find(p => p.name === 'nas');
-    assert.deepEqual(nas, {id: 'nDEV2', name: 'nas', os: 'linux', online: true, lastSeen: Date.parse('2026-12-03T10:00:00Z')});
+    assert.deepEqual(nas, {
+        id: 'nDEV2', name: 'nas', os: 'linux', online: true, lastSeen: Date.parse('2026-12-03T10:00:00Z'), shared: false,
+    });
 });
 
 test('ignores peers without an ID, and reads missing fields as empty', () => {
@@ -40,7 +42,7 @@ test('ignores peers without an ID, and reads missing fields as empty', () => {
         BackendState: 'Running', Self: {ID: 'nSELF', DNSName: 'atlas.x.'},
         Peer: {a: {HostName: 'no-id'}, b: {ID: 'n1', HostName: 'bare', LastSeen: '0001-01-01T00:00:00Z'}},
     })));
-    assert.deepEqual(status.peers, [{id: 'n1', name: 'bare', os: '', online: false, lastSeen: null}]);
+    assert.deepEqual(status.peers, [{id: 'n1', name: 'bare', os: '', online: false, lastSeen: null, shared: false}]);
 });
 
 test('the status line reasons, in order', () => {
@@ -67,6 +69,18 @@ test('the menu order: this device, pinned in pin order, watchable, online, offli
     assert.ok(!byName['my mac'].watchable, 'not an SSH target');
     assert.ok(!byName['old-laptop'].watchable, 'offline');
     assert.ok(byName.nas.pinned && !byName['build-box'].pinned);
+});
+
+test('a device shared in from another tailnet is never watched', () => {
+    const json = JSON.parse(STATUS);
+    json.Peer.k7 = {ID: 'nDEV7', DNSName: 'lab.other5678.ts.net.', OS: 'linux', Online: true};
+    json.Peer.k8 = {ID: 'nDEV8', DNSName: 'box.tail1234.ts.net.', OS: 'linux', Online: true, ShareeNode: true};
+    const list = deviceList(readStatus(ok(JSON.stringify(json))), 'host', []);
+    for (const name of ['lab', 'box']) {
+        const device = list.find(d => d.name === name);
+        assert.ok(device.shared && !device.watchable, name);
+    }
+    assert.ok(!list.find(d => d.name === 'nas').shared);
 });
 
 test('without Tailscale, the list is this device named by the host name', () => {
