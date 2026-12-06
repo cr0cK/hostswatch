@@ -32,8 +32,9 @@ Do not commit `dist/`.
 
 ## Trying a change
 
-Tests and headless runs never read a real device: `scripts/fake-collect` answers every sample
-(see its header for the files that control its values). To run the current checkout without
+Tests and headless runs never read a real device or tailnet: `scripts/fake-collect` answers every
+sample, local or over `ssh`, and `scripts/fake-tailscale` the device list
+(see their headers for the files that control their answers). To run the current checkout without
 touching your desktop session, use the windowed GNOME Shell sandbox (it requires `mutter-devel`
 for the devkit):
 

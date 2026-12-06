@@ -21,11 +21,13 @@ new `src/*.js` and `src/*.svg` files on its own.
 | `src/levels.js` | The memory level from memory used and pressure (pure) |
 | `src/format.js` | Sizes, rates, percents, relative times (pure) |
 | `src/errors.js` | The error text table (pure) |
+| `src/devices.js` | The device list from `tailscale status --json`, names, SSH targets, menu order, pins (pure) |
 | `src/stylesheet-dark.css`, `src/stylesheet-light.css` | Chip and menu colours; the Shell loads the one for its style, so each is complete |
 | `src/schemas/` | GSettings schema; settings live under `org.gnome.shell.extensions.hostswatch` |
 | `tests/` | `node --test` suites for the pure modules; `tests/fixtures/` holds fictional `/proc` output |
 | `docs/specs/` | Product contracts and their delivery process; `docs/specs/README.md` holds the project settings |
-| `scripts/fake-collect` | Stand-in for the collection command, answering synthetic samples (see its header) |
+| `scripts/fake-collect` | Stand-in for `sh` and `ssh`, answering synthetic samples per target (see its header) |
+| `scripts/fake-tailscale` | Stand-in for `tailscale status --json`, from `tests/fixtures/status.json` |
 | `scripts/verify.sh` | Headless GNOME Shell scenarios against the fake; prints PASS or FAIL per check |
 | `scripts/screenshots.sh` | Regenerates `docs/screenshots/` from the fake |
 | `scripts/sandbox.sh` | Windowed, isolated GNOME Shell running the checkout; `--fake` uses the fake |
@@ -51,8 +53,8 @@ change also passes `scripts/verify.sh` with its screenshots looked at, on GNOME 
 
 Unit tests do not prove the menu works. `scripts/verify.sh` runs the extension in a headless GNOME
 Shell on a private D-Bus session, with `HOSTSWATCH_LOCAL_COMMAND` pointing at
-`scripts/fake-collect` and `HOSTSWATCH_LOCAL_NAME` set to a fictional name, so nothing reads or
-shows a real machine, and writes screenshots to `dist/verify-shots/`. Extend it with a scenario for
+`scripts/fake-collect`, `ssh` and `tailscale` on `PATH` replaced by the fakes, and
+`HOSTSWATCH_LOCAL_NAME` set to a fictional name, so nothing reads or shows a real machine, and writes screenshots to `dist/verify-shots/`. Extend it with a scenario for
 every user-visible behavior you add, and look at the screenshots. The recipe, if you need your own:
 
 - Launch `gnome-shell --headless --wayland --no-x11 --wayland-display=<short-name>
