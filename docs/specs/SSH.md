@@ -4,6 +4,7 @@ status: draft
 version: v0.2
 created: 2026-12-07
 builds-on: MON
+tracking: "#31"
 ---
 
 # Hostswatch — SSH specification
@@ -112,7 +113,7 @@ but Linux.
 
 ## Plans
 
-Each plan is one PR, delivered in order. Its delivery is stamped on the tracking issue.
+Each plan is one PR, delivered in order. Its delivery is stamped on the tracking issue, #31.
 
 ### SSH-P1: SSH devices
 
