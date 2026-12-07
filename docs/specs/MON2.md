@@ -4,6 +4,7 @@ status: done
 version: v0.1
 created: 2026-12-06
 builds-on: MON
+amended: [v0.1]
 tracking: "#10"
 ---
 
@@ -19,13 +20,19 @@ rule below changes it.
 ## Top processes
 
 - The collection script (MON, Sampling) gains a `ps` section, after `df` and before `@@end`:
-  `echo @@ps; p=$(timeout 2 ps -eo rss=,pid=,comm= 2>/dev/null) && printf "%s\n" "$p" | sort -rn
-  | head -n 3 | tr -c "[:print:]\n" "?"`, under the script's `LC_ALL=C`. It holds no single quote,
-  since the SSH wrapper quotes the whole script in single quotes (MON, Sampling). Only `sh`,
-  `timeout`, `ps`, `sort`, `head`, and `tr` run: nothing new is installed on a device, and the
-  section adds 3 lines to a sample. `timeout 2` bounds it as `df` is bounded, so a slow `ps`
-  costs the section, not the sample; a `ps` that fails or times out prints nothing, so a list it
-  had begun is never shown.
+  `echo @@ps; p=$(timeout -k 1 2 ps -eo rss=,pid=,comm= 2>/dev/null) && { printf "%s\n" "$p" |
+  grep -qv "^ *[0-9][0-9]*  *[0-9][0-9]*  *[^ ]"; [ $? -eq 1 ]; } && printf "%s\n" "$p" | sort -rn
+  | head -n 3 | tr -c "[:print:]\n" "?"`, under the script's `LC_ALL=C`. It holds no single quote, since the SSH
+  wrapper quotes the whole script in single quotes (MON, Sampling). Only `sh`, `timeout`, `ps`,
+  `grep`, `sort`, `head`, and `tr` run: nothing new is installed on a device, and the section adds
+  3 lines to a sample. `timeout -k 1 2` bounds it as `df` is bounded, a `ps` that ignores SIGTERM
+  included, so a slow `ps` costs the section, not the sample; a `ps` that fails or times out
+  prints nothing, so a list it had begun is never shown. `grep` checks every line `ps` printed
+  before `sort` and `head` cut the list: when one does not read as two integers then a name that
+  is not only spaces, or when `grep` itself fails or is missing (any status but 1), the section
+  prints nothing, so a malformed line the cut would drop still makes it `n/a`. The check is over
+  the lines as `ps` prints them: procps `ps` prints a name's control characters as `?`, so a name
+  never spans two lines there.
 - This device runs no script (MON, Sampling), and reading every process costs the Shell's main
   thread, so it reads its processes only while the menu is open, when the details can show them.
   Its section is then built inside the Shell from `/proc`: the process directories, listed with
@@ -42,9 +49,12 @@ rule below changes it.
   while the menu is open does, one started while it is closed does not, and closing or opening
   the menu changes nothing for a sample already running. The Processes line shows the latest
   sample's processes, `Processes n/a` when its section read as `n/a`, and `Processes …` when it
-  read none because the menu was closed. Sampling keeps MON's schedule and its cap of 4: opening
-  the menu adds no sample of its own, so `Processes …` lasts until a sample started with the menu
-  open has ended, at most one refresh interval (MON, Sampling).
+  read none because the menu was closed. Sampling keeps its cap of 4, and opening the menu adds no
+  sample of its own: `Processes …` lasts until a sample started with the menu open has ended.
+  When a sample of this device started with the menu closed ends without a failure while the
+  menu is open, the next one is due at once instead of a refresh interval later, and waits for a
+  free place under the cap like any due sample (MON, Sampling). A failure keeps its 30 s delay,
+  and a sample that ends after the menu has closed keeps the refresh interval.
 - With `HOSTSWATCH_LOCAL_COMMAND` set (MON, Technical notes), this device's samples come from that
   command, `ps` section included, whether or not the menu is open.
 - `tr` turns every byte that is not printable ASCII into `?`: a process can set any name, and a
