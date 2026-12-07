@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1](https://github.com/cr0cK/hostswatch/compare/v0.1.0...v0.1.1) (2026-12-07)
+
+
+### Fixed
+
+* check every ps line before sort and head cut the list ([#25](https://github.com/cr0cK/hostswatch/issues/25)) ([5dd7197](https://github.com/cr0cK/hostswatch/commit/5dd71977a7612dfa05da04777310c7bcc74cfe3c))
+* kill a ps or df that ignores SIGTERM one second after its timeout ([#28](https://github.com/cr0cK/hostswatch/issues/28)) ([0d78d34](https://github.com/cr0cK/hostswatch/commit/0d78d34624c3792c16d9628fefbb75317d317da4))
+* sample again at once when the menu opens during a sample without processes ([#27](https://github.com/cr0cK/hostswatch/issues/27)) ([108dbeb](https://github.com/cr0cK/hostswatch/commit/108dbebcd4f88e49cdba4a7dd9ed5cb18b200ff2))
+
 ## 0.1.0 (2026-12-07)
 
 
