@@ -13,12 +13,12 @@ const linux = process.platform === 'linux';
 const scratch = mkdtempSync(join(tmpdir(), 'hostswatch-collect-'));
 after(() => rmSync(scratch, {recursive: true, force: true}));
 
-/** A directory holding a `ps` stand-in, to put first on PATH. */
-function fakePs(name, body) {
+/** A directory holding a stand-in for `tool` (`ps` by default), to put first on PATH. */
+function fakePs(name, body, tool = 'ps') {
     const directory = join(scratch, name);
     execFileSync('mkdir', ['-p', directory]);
-    writeFileSync(join(directory, 'ps'), `#!/bin/sh\n${body}\n`);
-    chmodSync(join(directory, 'ps'), 0o755);
+    writeFileSync(join(directory, tool), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(directory, tool), 0o755);
     return directory;
 }
 
@@ -31,6 +31,23 @@ function wrapperSamples(seconds, directory) {
     const blocks = result.stdout.split(/(?<=@@end\n)/).filter(block => block.endsWith('@@end\n'));
     return blocks.map(parseSample);
 }
+
+// `exec` keeps the stand-in itself the one process that ignores TERM, so only SIGKILL ends it early.
+test('a ps that ignores SIGTERM is killed 1 second later: the section ends in about 3 seconds', {skip: !linux}, () => {
+    const directory = fakePs('stubborn-ps', 'trap "" TERM; exec sleep 8');
+    const start = Date.now();
+    const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(directory), encoding: 'latin1'});
+    assert.ok(Date.now() - start < 6000);
+    assert.equal(parseSample(output).processes, null);
+});
+
+test('a df that ignores SIGTERM is killed 1 second later: the section ends in about 4 seconds', {skip: !linux}, () => {
+    const directory = fakePs('stubborn-df', 'trap "" TERM; exec sleep 9', 'df');
+    const start = Date.now();
+    const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(directory), encoding: 'latin1'});
+    assert.ok(Date.now() - start < 7000);
+    assert.ok(parseSample(output).memory);
+});
 
 test('the script run for real reads 3 processes, the largest first', {skip: !linux}, () => {
     const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {encoding: 'latin1'});
