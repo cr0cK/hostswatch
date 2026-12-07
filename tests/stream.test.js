@@ -68,8 +68,9 @@ test('a line that never ends is dropped with its block, and its @@end suffix end
     for (let i = 0; i < 20; i++)
         splitter.push('y'.repeat(64 * 1024));
     assert.ok(splitter._dropping && splitter._partial.length <= 1024 * 1024);
-    // The suffix ends the long line, not a block; the next @@end line ends the dropped block.
-    assert.deepEqual(splitter.push('@@end\n'), []);
+    // The suffix ends the long line, not the dropped block: the rest of that block is dropped too,
+    // up to its own @@end line, and the next block reads whole.
+    assert.deepEqual(splitter.push('@@end\n@@meminfo\nMemTotal: 1 kB\nMemAvailable: 1 kB\n'), []);
     assert.deepEqual(splitter.push('@@end\n'), []);
     assert.deepEqual(splitter.push('@@a\n@@end\n'), ['@@a\n@@end\n']);
 });

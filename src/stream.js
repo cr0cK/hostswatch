@@ -14,11 +14,20 @@ export class BlockSplitter {
         this._lines = [];
         this._size = 0;
         this._dropping = false;
+        this._inLongLine = false;
     }
 
     /** Adds a chunk of output; returns the blocks it completes, oldest first. */
     push(chunk) {
         const blocks = [];
+        // The rest of a line dropped unfinished is part of it, never a line of its own.
+        if (this._inLongLine) {
+            const newline = chunk.indexOf('\n');
+            if (newline < 0)
+                return blocks;
+            chunk = chunk.slice(newline + 1);
+            this._inLongLine = false;
+        }
         const lines = (this._partial + chunk).split('\n');
         this._partial = lines.pop();
         for (const line of lines) {
@@ -38,6 +47,7 @@ export class BlockSplitter {
         }
         if (this._size + this._partial.length > MAX_BLOCK_CHARS) {
             this._partial = '';
+            this._inLongLine = true;
             this._drop();
         }
         return blocks;
