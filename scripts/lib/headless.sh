@@ -134,6 +134,9 @@ JS
     gsettings set org.gnome.shell disable-user-extensions false
     gsettings set org.gnome.shell welcome-dialog-last-shown-version "'999'"
     gsettings set org.gnome.desktop.interface color-scheme "'prefer-dark'"
+    # The session never goes idle: a run past 5 minutes would otherwise lock the screen, and the
+    # lock screen disables the extension.
+    gsettings set org.gnome.desktop.session idle-delay 0
 
     shell_start
 }
