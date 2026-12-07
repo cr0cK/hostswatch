@@ -177,7 +177,8 @@ test('a newline in a mount name shows as ? and keeps the rest of the name, as df
 
 test('the collection script ends with a ps section bounded by timeout, under the C locale', () => {
     assert.match(COLLECT_SCRIPT, /^export LC_ALL=C$/m);
-    assert.match(COLLECT_SCRIPT, /echo @@ps; p=\$\(timeout 2 ps -eo rss=,pid=,comm= 2>\/dev\/null\) && \{ printf "%s\\n" "\$p" \| grep -qv "\^ \*\[0-9\]\[0-9\]\* {2}\*\[0-9\]\[0-9\]\* {2}\*\[\^ \]"; \[ \$\? -eq 1 \]; \} && /);
+    assert.match(COLLECT_SCRIPT, /echo @@ps; p=\$\(timeout -k 1 2 ps -eo rss=,pid=,comm= 2>\/dev\/null\) && \{ printf "%s\\n" "\$p" \| grep -qv "\^ \*\[0-9\]\[0-9\]\* {2}\*\[0-9\]\[0-9\]\* {2}\*\[\^ \]"; \[ \$\? -eq 1 \]; \} && /);
+    assert.match(COLLECT_SCRIPT, /echo @@df; timeout -k 1 3 df -klPT /);
     assert.ok(COLLECT_SCRIPT.indexOf('@@df') < COLLECT_SCRIPT.indexOf('@@ps'));
     assert.ok(COLLECT_SCRIPT.indexOf('@@ps') < COLLECT_SCRIPT.indexOf('@@end'));
     assert.ok(STREAM_SCRIPT.includes(COLLECT_SCRIPT));
