@@ -40,4 +40,8 @@ Filesystem     Type  1024-blocks      Used  Available Capacity Mounted on
 cloud.fs       fuse   524288000   5875996  518412004       2% /home/user/CloudDrive
 remote         fuse.sshfs 1000 10 990 1% /mnt/remote
 /dev/sdb1      ext4    1000000    500000     500000      50% /mnt/My Disk
+@@ps
+ 4403200  4021 firefox
+ 2411520  4388 Web Content
+  913408  1873 gnome-shell
 @@end

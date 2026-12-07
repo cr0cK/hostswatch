@@ -26,11 +26,18 @@ login by key to each device, by its short name (MagicDNS on, so `ssh nas` works)
 | Memory | used of total, with a gauge |
 | Swap | used of total |
 | Pressure | memory pressure (`/proc/pressure/memory`, `some` and `full`, last 10 s), the signal that comes before an out-of-memory kill |
+| Processes | the three processes that hold the most memory: name, PID, resident size, and its percent of the device's memory |
 | CPU | usage, load average, CPU count |
 | Disk | used of total per filesystem, read and write rates |
 | Network | receive and transmit rates |
 
 ![The menu with this device's details](docs/screenshots/menu.png)
+
+A process is a line of its own, as `htop` lists it: a browser's processes are not summed, and
+the percents can add up to more than the memory used, since processes share pages. Other
+devices answer through `ps`; this device reads `/proc` only while the menu is open, so its
+Processes line reads `…` until a sample that started with the menu open has ended. Names are
+shown as plain text and kept in memory only.
 
 When a sample fails, the chip keeps its last values, dimmed, and the menu says why and when they
 were last updated.
@@ -69,8 +76,9 @@ another tailnet and VPN relays are never logged into.
 
 ## Privacy
 
-Hostswatch only reads: it runs `sh -c` with a fixed script that reads `/proc` and runs `df`,
-locally or over SSH, calls `tailscale status`, and stores nothing but its preferences.
+Hostswatch only reads: it runs `sh -c` with a fixed script that reads `/proc` and runs `df` and
+`ps`, over SSH, reads this device's `/proc` itself, calls `tailscale status`, and stores nothing
+but its preferences. The process names it reads stay in memory: they are never written or logged.
 
 ## Contributing
 

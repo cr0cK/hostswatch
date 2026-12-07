@@ -12,6 +12,7 @@ export const COLLECT_SCRIPT = [
     'done',
     'echo @@boot_id; cat /proc/sys/kernel/random/boot_id 2>/dev/null',
     'echo @@df; timeout 3 df -klPT -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null',
+    'echo @@ps; p=$(timeout 2 ps -eo rss=,pid=,comm= 2>/dev/null) && printf "%s\\n" "$p" | sort -rn | head -n 3 | tr -c "[:print:]\\n" "?"',
     'echo @@end',
 ].join('\n');
 
@@ -38,6 +39,10 @@ const DF_HEADER = 'Filesystem Type 1024-blocks Used Available Capacity Mounted o
 const WHOLE_DISK = /^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+|mmcblk\d+)$/;
 const VIRTUAL_INTERFACE = /^(lo$|veth|docker|br-|virbr|cni|flannel|tailscale)/;
 const MAX_FILESYSTEMS = 6;
+export const MAX_PROCESSES = 3;
+// A process line: the resident size in KiB, the process ID, and the command name, which can
+// hold spaces. `ps` pads its columns, so any run of spaces separates the fields.
+const PROCESS_LINE = /^\s*(\d+)\s+(\d+)\s+(\S.*)$/;
 const CPU_FIELDS = ['user', 'nice', 'system', 'idle', 'iowait', 'irq', 'softirq', 'steal'];
 
 function splitSections(text) {
@@ -167,6 +172,22 @@ function parseDf(lines) {
 }
 
 /**
+ * The `ps` section: the top processes as {rss (bytes), pid, name}, in the section's order, or
+ * null when it is empty or any line does not read: a partial list could name the wrong process
+ * first.
+ */
+function parseProcesses(lines) {
+    const processes = [];
+    for (const line of lines) {
+        const match = PROCESS_LINE.exec(line);
+        if (!match)
+            return null;
+        processes.push({rss: Number(match[1]) * 1024, pid: Number(match[2]), name: match[3]});
+    }
+    return processes.length ? processes.slice(0, MAX_PROCESSES) : null;
+}
+
+/**
  * Parses the script's output. Returns null when the output is not a sample: no `@@end` marker,
  * or no `meminfo` with MemTotal and MemAvailable. Every other part is null when its section is
  * empty or unparsable.
@@ -192,6 +213,7 @@ export function parseSample(text) {
         disks: parseDiskstats(sections.get('diskstats') ?? []),
         network: parseNetDev(sections.get('net/dev') ?? []),
         filesystems: parseDf(sections.get('df') ?? []),
+        processes: parseProcesses(sections.get('ps') ?? []),
     };
 }
 
@@ -241,6 +263,52 @@ export function dfSection(filesystems) {
             return `${shownDevice} ${type} ${sizeK} ${usedK} ${Math.max(0, sizeK - usedK)} ${percent}% ${shownMount}`;
         });
     return [DF_HEADER, ...rows].join('\n');
+}
+
+const PRINTABLE = /[^\x20-\x7e]/g;
+
+/** The largest `ps` lines first: by size, then by the line itself, as `sort -rn` in the C locale. */
+function beforeLine(a, b) {
+    return a.rss !== b.rss ? b.rss - a.rss : (a.line < b.line ? 1 : a.line > b.line ? -1 : 0);
+}
+
+/**
+ * The three largest processes of this device, kept while the `status` files of /proc come in,
+ * as the lines of the script's `ps` section: `<rss in KiB> <pid> <name>`. Each file costs a few
+ * comparisons, and a line is built only for a process that makes the list.
+ */
+export class TopProcesses {
+    constructor() {
+        this._top = [];
+    }
+
+    /** Adds a process from the bytes of its `status` file; false when it has no VmRSS or Name. */
+    add(pid, bytes) {
+        let text = '';
+        for (const byte of bytes)
+            text += String.fromCharCode(byte);
+        // The kernel writes the Name first, `\n` and `\\` escaped, to the end of its line. Whatever is
+        // not printable ASCII (the bytes of a UTF-8 name too) becomes `?`, as `tr` does for `ps`.
+        const name = /^Name:\t([^\n]*)/m.exec(text)?.[1];
+        const rss = /^VmRSS:\s*(\d+)/m.exec(text)?.[1];
+        if (name === undefined || rss === undefined)
+            return false;
+        const entry = {rss: Number(rss), line: null};
+        const top = this._top;
+        const last = top[MAX_PROCESSES - 1];
+        if (last && entry.rss < last.rss)
+            return true;
+        entry.line = `${entry.rss} ${pid} ${name.replace(PRINTABLE, '?')}`;
+        top.push(entry);
+        top.sort(beforeLine);
+        top.length = Math.min(top.length, MAX_PROCESSES);
+        return true;
+    }
+
+    /** The section's lines, largest first. */
+    lines() {
+        return this._top.map(entry => entry.line);
+    }
 }
 
 /**

@@ -1,0 +1,97 @@
+// The collection script run for real on this machine (procps), alone and through the exact SSH
+// wrapper, with `ps` stand-ins on PATH where a case needs one.
+import assert from 'node:assert/strict';
+import {execFileSync, spawn, spawnSync} from 'node:child_process';
+import {chmodSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, test} from 'node:test';
+
+import {COLLECT_SCRIPT, parseSample, STREAM_SCRIPT} from '../src/parse.js';
+
+const linux = process.platform === 'linux';
+const scratch = mkdtempSync(join(tmpdir(), 'hostswatch-collect-'));
+after(() => rmSync(scratch, {recursive: true, force: true}));
+
+/** A directory holding a `ps` stand-in, to put first on PATH. */
+function fakePs(name, body) {
+    const directory = join(scratch, name);
+    execFileSync('mkdir', ['-p', directory]);
+    writeFileSync(join(directory, 'ps'), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(directory, 'ps'), 0o755);
+    return directory;
+}
+
+const env = directory => ({...process.env, PATH: directory ? `${directory}:${process.env.PATH}` : process.env.PATH});
+
+/** The samples of the stream script, run as the SSH wrapper runs it, for `seconds` seconds. */
+function wrapperSamples(seconds, directory) {
+    const result = spawnSync('sh', ['-c', `exec sh -c '${STREAM_SCRIPT}' hostswatch 1`],
+        {env: env(directory), timeout: seconds * 1000, encoding: 'latin1'});
+    const blocks = result.stdout.split(/(?<=@@end\n)/).filter(block => block.endsWith('@@end\n'));
+    return blocks.map(parseSample);
+}
+
+test('the script run for real reads 3 processes, the largest first', {skip: !linux}, () => {
+    const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {encoding: 'latin1'});
+    const {processes} = parseSample(output);
+    assert.equal(processes.length, 3);
+    assert.ok(processes[0].rss >= processes[1].rss && processes[1].rss >= processes[2].rss);
+    assert.ok(processes.every(({pid, name}) => pid > 0 && name.length > 0));
+});
+
+test('a ps that sleeps costs the section, not the sample: n/a within 10 seconds', {skip: !linux}, () => {
+    const directory = fakePs('sleeping', 'sleep 5');
+    const start = Date.now();
+    const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(directory), encoding: 'latin1'});
+    assert.ok(Date.now() - start < 10000);
+    const sample = parseSample(output);
+    assert.ok(sample.memory);
+    assert.equal(sample.processes, null);
+});
+
+test('a process renamed with a byte above 127 still reads, its name turned into ?', {skip: !linux}, async () => {
+    const third = execFileSync('ps', ['-eo', 'rss='], {encoding: 'utf8'}).trim().split('\n')
+        .map(Number).sort((a, b) => b - a)[2];
+    // Large enough to make the top 3, and named with UTF-8 and invalid bytes.
+    const program = [
+        'import sys, time',
+        'n = (int(sys.argv[1]) // 1024 + 100) * 1024 * 1024',
+        'b = bytearray(n)',
+        'for i in range(0, n, 4096): b[i] = 1',
+        'open("/proc/self/comm", "wb").write(b"caf\\xc3\\xa9\\xff x")',
+        'print("ready", flush=True)',
+        'time.sleep(60)',
+    ].join('\n');
+    const child = spawn('python3', ['-c', program, String(third)], {stdio: ['ignore', 'pipe', 'inherit']});
+    try {
+        await new Promise((resolve, reject) => {
+            child.once('error', reject);
+            child.stdout.once('data', resolve);
+        });
+        const samples = wrapperSamples(2.5);
+        assert.ok(samples.length >= 2, `two samples in a row (${samples.length})`);
+        for (const sample of samples) {
+            assert.ok(sample);
+            assert.ok(sample.processes.some(({pid, name}) => pid === child.pid && name === 'caf??? x'));
+        }
+    } finally {
+        child.kill();
+    }
+});
+
+test('through the SSH wrapper, two whole samples in a row each have their ps section', {skip: !linux}, () => {
+    const samples = wrapperSamples(2.5);
+    assert.ok(samples.length >= 2);
+    for (const sample of samples)
+        assert.equal(sample.processes.length, 3);
+});
+
+test('a ps that prints one line then exits with 124 makes the section n/a', {skip: !linux}, () => {
+    const directory = fakePs('timed-out', 'echo "  99999     1 partial"; exit 124');
+    const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(directory), encoding: 'latin1'});
+    assert.ok(!output.includes('partial'));
+    const sample = parseSample(output);
+    assert.ok(sample.memory);
+    assert.equal(sample.processes, null);
+});
