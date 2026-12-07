@@ -149,7 +149,7 @@ average would not be a current value.
 | Memory pressure | `some avg10` and `full avg10` of `/proc/pressure/memory`, in percent; `n/a` when the file is missing |
 | CPU usage | `1 − Δ(idle + iowait) / Δ(user + nice + system + idle + iowait + irq + softirq + steal)` of the `cpu` line of `/proc/stat`, in percent |
 | Load average | The three first fields of `/proc/loadavg`, with the CPU count: the number of `cpuN` lines of `/proc/stat` |
-| Filesystems | The `df -klPT` rows of local filesystems, without the FUSE ones (type `fuse` or `fuse.*`, such as a cloud drive) and with `df` stopped after 3 seconds, so a hung mount cannot stall the sample; one per distinct device (first column), each at its shortest mount point, sorted by mount point, at most 6; size and used in KiB. On this device, the same filesystems come from `/proc/self/mounts` (those `df -l` keeps, less the types the script excludes and FUSE) with their `statfs` size and used, and none when the sizes take over 3 seconds |
+| Filesystems | The `df -klPT` rows of local filesystems, without the FUSE ones (type `fuse` or `fuse.*`, such as a cloud drive) and with `df` sent SIGTERM after 3 seconds and SIGKILL a second later, so a hung mount cannot stall the sample; one per distinct device (first column), each at its shortest mount point, sorted by mount point, at most 6; size and used in KiB. On this device, the same filesystems come from `/proc/self/mounts` (those `df -l` keeps, less the types the script excludes and FUSE) with their `statfs` size and used, and none when the sizes take over 3 seconds |
 | Disk I/O | Δ sectors read and written (fields 6 and 10 of `/proc/diskstats`) × 512 per second, summed over whole disks: names matching `^(sd[a-z]+\|vd[a-z]+\|xvd[a-z]+\|nvme\d+n\d+\|mmcblk\d+)$` |
 | Network | Δ received and transmitted bytes of `/proc/net/dev` per second, summed over every interface except `lo` and names starting with `veth`, `docker`, `br-`, `virbr`, `cni`, `flannel`, or `tailscale` |
 
@@ -394,7 +394,7 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
     echo "@@$f"; cat /proc/$f 2>/dev/null
   done
   echo @@boot_id; cat /proc/sys/kernel/random/boot_id 2>/dev/null
-  echo @@df; timeout 3 df -klPT -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null
+  echo @@df; timeout -k 1 3 df -klPT -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null
   echo @@end
   ```
 

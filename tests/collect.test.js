@@ -13,12 +13,12 @@ const linux = process.platform === 'linux';
 const scratch = mkdtempSync(join(tmpdir(), 'hostswatch-collect-'));
 after(() => rmSync(scratch, {recursive: true, force: true}));
 
-/** A directory holding a `ps` stand-in, to put first on PATH. */
-function fakePs(name, body) {
+/** A directory holding a stand-in for `tool` (`ps` by default), to put first on PATH. */
+function fakePs(name, body, tool = 'ps') {
     const directory = join(scratch, name);
     execFileSync('mkdir', ['-p', directory]);
-    writeFileSync(join(directory, 'ps'), `#!/bin/sh\n${body}\n`);
-    chmodSync(join(directory, 'ps'), 0o755);
+    writeFileSync(join(directory, tool), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(directory, tool), 0o755);
     return directory;
 }
 
@@ -31,6 +31,25 @@ function wrapperSamples(seconds, directory) {
     const blocks = result.stdout.split(/(?<=@@end\n)/).filter(block => block.endsWith('@@end\n'));
     return blocks.map(parseSample);
 }
+
+// `exec` keeps the stand-in itself the one process that ignores TERM, so only SIGKILL ends it early.
+test('a ps that ignores SIGTERM is killed 1 second later: the section ends in about 3 seconds', {skip: !linux}, () => {
+    const directory = fakePs('stubborn-ps', 'trap "" TERM; exec sleep 8');
+    const start = Date.now();
+    const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(directory), encoding: 'latin1'});
+    const elapsed = Date.now() - start;
+    assert.ok(elapsed >= 2500 && elapsed < 5000, `${elapsed} ms`);
+    assert.equal(parseSample(output).processes, null);
+});
+
+test('a df that ignores SIGTERM is killed 1 second later: the section ends in about 4 seconds', {skip: !linux}, () => {
+    const directory = fakePs('stubborn-df', 'trap "" TERM; exec sleep 9', 'df');
+    const start = Date.now();
+    const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(directory), encoding: 'latin1'});
+    const elapsed = Date.now() - start;
+    assert.ok(elapsed >= 3500 && elapsed < 6000, `${elapsed} ms`);
+    assert.ok(parseSample(output).memory);
+});
 
 test('the script run for real reads 3 processes, the largest first', {skip: !linux}, () => {
     const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {encoding: 'latin1'});
@@ -94,4 +113,49 @@ test('a ps that prints one line then exits with 124 makes the section n/a', {ski
     const sample = parseSample(output);
     assert.ok(sample.memory);
     assert.equal(sample.processes, null);
+});
+
+const VALID = '  300     3 gamma\n  200     2 beta\n  100     1 alpha';
+
+/** The ps section of the script run with a `ps` stand-in printing `lines`. */
+function sectionFor(lines) {
+    const directory = fakePs(`lines-${scratch.length}-${Math.random().toString(36).slice(2)}`, `cat <<'EOT'\n${lines}\nEOT`);
+    const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(directory), encoding: 'latin1'});
+    const processes = parseSample(output).processes;
+    // n/a is an empty section, not malformed output the parser rejects.
+    if (processes === null)
+        assert.ok(output.endsWith('@@ps\n@@end\n'), output);
+    return processes;
+}
+
+test('a ps line that does not read, even one the cut would drop, makes the section n/a', {skip: !linux}, () => {
+    assert.equal(sectionFor(`${VALID}\n   12.3m    10 large`), null);
+    assert.equal(sectionFor(`${VALID}\n    50    10`), null);
+    assert.equal(sectionFor(`${VALID}\n    50    10    `), null);
+    assert.equal(sectionFor(`${VALID}\n`.concat('   5    11 x\n\n   6    12 y')), null);
+});
+
+test('a name split over two lines, the second shaped like @@end, makes the section n/a', {skip: !linux}, () => {
+    assert.equal(sectionFor(`${VALID}\n   50    10 one\n@@end`), null);
+});
+
+test('well-formed ps lines still read as 3 processes', {skip: !linux}, () => {
+    const processes = sectionFor(`${VALID}\n   50    10 small one`);
+    assert.deepEqual(processes.map(({pid}) => pid), [3, 2, 1]);
+});
+
+test('a grep that is missing or fails makes the section n/a', {skip: !linux}, () => {
+    const failing = fakePs('grep-fails', 'cat <<\'EOT\'\n  300     3 gamma\nEOT');
+    writeFileSync(join(failing, 'grep'), '#!/bin/sh\nexit 2\n');
+    chmodSync(join(failing, 'grep'), 0o755);
+    const failed = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(failing), encoding: 'latin1'});
+    assert.ok(failed.endsWith('@@ps\n@@end\n'), failed);
+
+    const bare = fakePs('grep-missing', 'cat <<\'EOT\'\n  300     3 gamma\nEOT');
+    for (const tool of ['cat', 'df', 'timeout', 'sort', 'head', 'tr', 'sh']) {
+        const path = execFileSync('sh', ['-c', `command -v ${tool}`], {encoding: 'utf8'}).trim();
+        execFileSync('ln', ['-sf', path, join(bare, tool)]);
+    }
+    const output = execFileSync('/bin/sh', ['-c', COLLECT_SCRIPT], {env: {...process.env, PATH: bare}, encoding: 'latin1', stdio: ['ignore', 'pipe', 'ignore']});
+    assert.ok(output.endsWith('@@ps\n@@end\n'), output);
 });
