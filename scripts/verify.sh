@@ -285,6 +285,28 @@ shell_eval "Main.extensionManager.enableExtension('$HL_UUID')" >/dev/null
 wait_state "s.sample !== null"
 check "the new instance shows its own sample" test "$(shell_eval "$CHIP.value.text")" = "42%"
 
+# --- This device without a fake: /proc read in the Shell --------------------------------------
+# The real reader reads this machine: the checks only look at the shape of its sample, print no
+# value, and take no screenshot.
+begin "This device: read from /proc and statfs, with no process" 2
+shell_eval "GLib.unsetenv('HOSTSWATCH_LOCAL_COMMAND'); 'ok'" >/dev/null
+ext_reload
+calls=$(fake_count local)
+wait_state "s.rates?.cpu !== null && s.rates?.cpu !== undefined" 20
+check "a sample with memory, CPUs, disks, network, and filesystems" test "$(shell_eval "(s => s.memory.total > 0
+    && s.memory.available > 0 && s.cpuCount > 0 && s.cpu !== null && s.load !== null && s.uptime > 0
+    && s.bootId !== null && s.disks !== null && s.network !== null
+    && s.filesystems?.length > 0 && s.filesystems.every(f => f.mount.startsWith('/') && f.size > 0))($LOCAL.sample)")" = true
+check "a second sample gave rates" test "$(shell_eval "$LOCAL.rates.netRx !== undefined")" = true
+spawned=0
+for _ in 1 2 3 4 5 6; do
+    pgrep -P "$HL_SHELL_PID" -f '@@boot_id' >/dev/null && spawned=1
+    sleep 0.5
+done
+check "no collection process was started" test "$spawned$(fake_count local)" = "0$calls"
+shell_eval "GLib.setenv('HOSTSWATCH_LOCAL_COMMAND', '$HOSTSWATCH_LOCAL_COMMAND', true); 'ok'" >/dev/null
+ext_reload
+
 # --- Preferences ------------------------------------------------------------------------------
 begin "Preferences: the window opens from the menu and shows every group"
 PREFS="global.display.list_all_windows().find(w => w.get_wm_class() === 'org.gnome.Shell.Extensions')"
@@ -338,7 +360,7 @@ for line in open(sys.argv[1]):
     if call["key"] == "nas":
         print(json.dumps(call["args"])); break
 ' "$HOSTSWATCH_FAKE_DIR/calls.log")
-check "ssh gets exactly the spec's options, the name, and the fixed command" python3 - "$args" <<'PY'
+check "ssh gets exactly the spec's options, the name, and the fixed stream command" python3 - "$args" <<'PY'
 import json, sys
 args = json.loads(sys.argv[1])
 want = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=5',
@@ -346,7 +368,8 @@ want = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliv
         '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no', '-o', 'UpdateHostKeys=no',
         '-o', 'ControlMaster=auto', '-o', 'CONTROLPATH', '-o', 'ControlPersist=120', 'nas']
 got = ['CONTROLPATH' if a.startswith('ControlPath=') and a.endswith('/hostswatch/%C') else a for a in args[:-1]]
-sys.exit(not (got == want and args[-1].startswith("exec sh -c '") and args[-1].endswith("'")))
+sys.exit(not (got == want and args[-1].startswith("exec sh -c 'while :; do\n")
+              and args[-1].endswith("\ndone' hostswatch 2")))
 PY
 check "no call for the phone, the offline device, or the invalid name" \
     test "$(fake_count pixel)$(fake_count old-laptop)$(fake_count 'my mac')" = 000
@@ -354,9 +377,9 @@ pointer_park
 menu_shot "$SHOTS/menu-devices.png"
 menu_close
 sleep 1
-before=$(fake_count nas)
+before=$(fake_samples nas)
 sleep 6
-check "an unpinned device is not sampled while the menu is closed" test "$(fake_count nas)" = "$before"
+check "an unpinned device is not sampled while the menu is closed" test "$(fake_samples nas)" = "$before"
 
 begin "Pinning: pin from the menu, the chip appears; unpin, it goes" 2
 gsettings reset "$HL_SCHEMA" pinned-devices
@@ -418,9 +441,9 @@ wait_for "$HL_EXT._chips.get('nDEV1')?.value.text === '95%' && $HL_EXT._chips.ge
 check "the chips are this device, then the pins in order" \
     test "$(shell_eval "$HL_EXT._chipBox.get_children().map(c => c.get_children()[1].text).join(',')")" = "atlas,agent-01,nas"
 check "agent-01 is critical" test "$(level_of "$HL_EXT._chips.get('nDEV1').actor")" = critical
-before=$(fake_count nas)
+before=$(fake_samples nas)
 sleep 5
-check "a pinned device is sampled with the menu closed" test "$(fake_count nas)" -gt "$before"
+check "a pinned device is sampled with the menu closed" test "$(fake_samples nas)" -gt "$before"
 panel_strip "$SHOTS/panel-pinned.png"
 pointer_click "$HL_EXT._chips.get('nDEV1').actor"
 wait_for "$HL_EXT._indicator.menu.isOpen"
@@ -533,6 +556,30 @@ pointer_park
 menu_shot "$SHOTS/menu-pins-full.png"
 menu_close
 panel_strip "$SHOTS/panel-pins-full.png"
+
+begin "Stream: one SSH process serves every sample of a device, and none is left after disable" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas')]"
+ext_reload
+wait_for "$STATE('nDEV2').rates?.cpu !== null && $STATE('nDEV2').rates?.cpu !== undefined" 20
+first=$(shell_eval "$STATE('nDEV2').updatedAt")
+before=$(fake_samples nas)
+sleep 4.5
+check "nas sampled again ($before, then $(fake_samples nas) samples)" test "$(fake_samples nas)" -ge $((before + 2))
+check "its values refreshed" test "$(shell_eval "$STATE('nDEV2').updatedAt > $first")" = true
+check "from one ssh process in all ($(fake_count nas) started)" test "$(fake_count nas)" = 1
+nas_children() {
+    pgrep -P "$HL_SHELL_PID" -f "/ssh .* nas exec sh" | wc -l
+}
+check "one ssh child of the shell for nas ($(nas_children))" test "$(nas_children)" = 1
+shell_eval "Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
+sleep 1
+check "no ssh child is left after disable" test "$(nas_children)" = 0
+shell_eval "Main.extensionManager.enableExtension('$HL_UUID')" >/dev/null
+wait_for "Main.extensionManager.lookup('$HL_UUID')?.state === 1"
+wait_for "$STATE('nDEV2').sample !== null" 20
+gsettings set "$HL_SCHEMA" pinned-devices "@a(ss) []"
+sleep 1
+check "a device no longer sampled has its ssh process killed" test "$(nas_children)" = 0
 
 begin "Preferences: the pinned devices group lists the pins and unpins"
 gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nDEV2', 'nas')]"

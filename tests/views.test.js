@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import {chipName, chipView, sameView, STALE_OPACITY} from '../src/views.js';
+
+const DEVICE = {name: 'nas', watchable: true, online: true};
+const state = (fields = {}) => ({error: null, stale: false, ...fields});
+
+test('a chip shows the memory percent, its level, and a gauge to the percent shown', () => {
+    const view = chipView(DEVICE, {state: state(), memory: {percent: 41.6}, level: 'normal'});
+    assert.deepEqual(view, {name: 'nas', value: '42%', level: 'normal', percent: 42, opacity: 255});
+});
+
+test('a chip without values reads … while sampling, — after a failure, dimmed when stale', () => {
+    assert.equal(chipView(DEVICE, {state: state(), memory: null, level: null}).value, '…');
+    assert.equal(chipView(DEVICE, {state: state({error: {short: 'x'}}), memory: null, level: null}).value, '—');
+    const stale = chipView(DEVICE, {state: state({error: {short: 'x'}, stale: true}), memory: {percent: 10}, level: 'normal'});
+    assert.equal(stale.value, '10%');
+    assert.equal(stale.opacity, STALE_OPACITY);
+});
+
+test('a chip of a device that is not watchable reads off or —', () => {
+    assert.deepEqual(chipView({name: 'nas', watchable: false, online: false}),
+        {name: 'nas', value: 'off', level: null, percent: 0, opacity: 255});
+    assert.equal(chipView({name: 'nas', watchable: false, online: true}).value, '—');
+    assert.equal(chipView({name: 'gone', watchable: false, online: false, absent: true}).value, '—');
+});
+
+test('a long name is ellipsized to 12 characters', () => {
+    assert.equal(chipName('build-server-01'), 'build-serve…');
+    assert.equal(chipName('twelve-chars'), 'twelve-chars');
+});
+
+test('a sample that changes nothing shown gives the same view', () => {
+    const view = memory => chipView(DEVICE, {state: state(), memory: {percent: memory}, level: 'normal'});
+    assert.ok(sameView(view(41.6), view(42.4)), 'both read 42%');
+    assert.ok(!sameView(view(41.6), view(42.6)));
+    assert.ok(!sameView(null, view(1)));
+    assert.ok(sameView(null, null));
+});

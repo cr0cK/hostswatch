@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
-import {COLLECT_SCRIPT, parseSample} from '../src/parse.js';
+import {
+    COLLECT_SCRIPT, dfSection, localFilesystems, parseSample, sampleText, STREAM_SCRIPT,
+} from '../src/parse.js';
 
 const FIXTURE = readFileSync(new URL('./fixtures/sample.txt', import.meta.url), 'utf8');
 const KIB = 1024;
@@ -98,4 +100,77 @@ test('a pressure file with only a some line has no full value', () => {
 test('caps MemAvailable at MemTotal', () => {
     const text = replaceSection(FIXTURE, 'meminfo', ['MemTotal: 1000 kB', 'MemAvailable: 2000 kB']);
     assert.equal(parseSample(text).memory.available, 1000 * KIB);
+});
+
+test('the stream script loops on the collection script, pausing $1 seconds, with no single quote', () => {
+    assert.ok(!STREAM_SCRIPT.includes("'"));
+    assert.ok(STREAM_SCRIPT.startsWith('while :; do\n'));
+    assert.ok(STREAM_SCRIPT.includes(COLLECT_SCRIPT));
+    assert.match(STREAM_SCRIPT, /sleep "\$1" \|\| exit\ndone$/);
+});
+
+/** The fixture's sections, as [name, text] pairs, without @@end. */
+function sections(text) {
+    const out = [];
+    for (const line of text.split('\n')) {
+        if (line.startsWith('@@'))
+            out.push([line.slice(2), '']);
+        else if (out.length)
+            out[out.length - 1][1] += `${line}\n`;
+    }
+    return out.filter(([name]) => name !== 'end');
+}
+
+test('the text built from sections parses as the script output does', () => {
+    assert.deepEqual(parseSample(sampleText(sections(FIXTURE))), parseSample(FIXTURE));
+    assert.equal(sampleText([['uptime', '1.00 2.00'], ['boot_id', '']]), '@@uptime\n1.00 2.00\n@@boot_id\n@@end\n');
+});
+
+const MOUNTS = [
+    '/dev/nvme0n1p3 / btrfs rw,relatime 0 0',
+    'proc /proc proc rw 0 0',
+    'tmpfs /tmp tmpfs rw 0 0',
+    'cgroup2 /sys/fs/cgroup cgroup2 rw 0 0',
+    '/dev/nvme0n1p3 /home btrfs rw 0 0',
+    '/dev/nvme0n1p2 /boot ext4 rw 0 0',
+    '/dev/nvme0n1p1 /boot/efi vfat rw 0 0',
+    'portal /run/user/1000/doc fuse.portal rw 0 0',
+    'server:/export /mnt/nfs nfs4 rw 0 0',
+    '//server/share /mnt/smb cifs rw 0 0',
+    '/dev/sdb1 /mnt/My\\040Disk ext4 rw 0 0',
+    '/dev/loop0 /snap/core squashfs ro 0 0',
+    '',
+].join('\n');
+
+test('the local filesystems are those of df -l, one per device at its shortest mount', () => {
+    assert.deepEqual(localFilesystems(MOUNTS), [
+        {device: '/dev/nvme0n1p3', type: 'btrfs', mount: '/'},
+        {device: '/dev/nvme0n1p2', type: 'ext4', mount: '/boot'},
+        {device: '/dev/nvme0n1p1', type: 'vfat', mount: '/boot/efi'},
+        {device: '/dev/sdb1', type: 'ext4', mount: '/mnt/My Disk'},
+    ]);
+    assert.deepEqual(localFilesystems(''), []);
+});
+
+test('the df section of the local filesystems parses like df output', () => {
+    const GIB = 1024 ** 3;
+    const text = dfSection([
+        {device: '/dev/nvme0n1p3', type: 'btrfs', mount: '/', size: 952 * GIB, used: 412 * GIB},
+        {device: '/dev/sdb1', type: 'ext4', mount: '/mnt/My Disk', size: 10 * GIB, used: 5 * GIB},
+        {device: 'none', type: 'zero', mount: '/zero', size: 0, used: 0},
+        null,
+    ]);
+    const sample = parseSample(sampleText([['meminfo', 'MemTotal: 1 kB\nMemAvailable: 1 kB\n'], ['df', text]]));
+    assert.deepEqual(sample.filesystems, [
+        {mount: '/', size: 952 * GIB, used: 412 * GIB},
+        {mount: '/mnt/My Disk', size: 10 * GIB, used: 5 * GIB},
+    ]);
+    assert.equal(parseSample(sampleText([['meminfo', 'MemTotal: 1 kB\nMemAvailable: 1 kB'], ['df', dfSection([])]]))
+        .filesystems, null);
+});
+
+test('a newline in a mount name shows as ? and keeps the rest of the name, as df does', () => {
+    const text = dfSection([{device: '/dev/sdb1', type: 'ext4', mount: '/mnt/Media\nArchive', size: 2048, used: 1024}]);
+    const sample = parseSample(sampleText([['meminfo', 'MemTotal: 1 kB\nMemAvailable: 1 kB\n'], ['df', text]]));
+    assert.deepEqual(sample.filesystems, [{mount: '/mnt/Media?Archive', size: 2048, used: 1024}]);
 });

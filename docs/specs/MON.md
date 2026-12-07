@@ -3,6 +3,7 @@ code: MON
 status: done
 version: v0.1
 created: 2026-12-06
+amended: [v0.1]
 tracking: "#3"
 ---
 
@@ -66,23 +67,33 @@ and the preferences window; open it in a browser. Where it and the rules disagre
 
 ## Sampling
 
-- A **sample** is one run of the collection script (see Technical notes of MON-P1) on a device:
-  locally as `sh -c <script>` for this device, and as
-  `ssh <options> <name> 'exec sh -c '"'"'<script>'"'"''` for another device, where the options are
+- A **sample** is one run of the collection script (see Technical notes of MON-P1) on a device,
+  or its equivalent. This device is read inside the Shell, with no process: the same `/proc`
+  files, read asynchronously, and the filesystem sizes from asynchronous `statfs` calls (see
+  Filesystems in Metrics). Another device runs the script in a loop over one long-lived
+  connection, its **stream**:
+  `ssh <options> <name> 'exec sh -c '"'"'<loop>'"'"' hostswatch <interval>'`, where `<loop>`
+  runs the script, then sleeps `$1` seconds (the refresh interval), and again; each run's output,
+  up to its `@@end` line, is one sample. A sample of another device is the newest block its
+  stream printed since the previous sample, or the next one. The options are
   `-T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2
   -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o PermitLocalCommand=no
   -o UpdateHostKeys=no -o ControlMaster=auto -o ControlPath=<runtime>/hostswatch/%C
-  -o ControlPersist=120`. The `exec sh -c` wrapper makes the script run in `sh` whatever the
+  -o ControlPersist=120`. The `exec sh -c` wrapper makes the loop run in `sh` whatever the
   remote login shell is, as long as that shell accepts a `-c` command. Every other SSH setting,
   such as the user, the key, the port, or a `HostName`, comes from the user's `~/.ssh/config`.
 - `<runtime>` is the user runtime directory (`GLib.get_user_runtime_dir()`). Hostswatch creates
   `<runtime>/hostswatch` with mode 0700 when the extension is enabled; when it cannot, the
-  `ControlMaster`, `ControlPath`, and `ControlPersist` options are left out and each sample logs in
-  anew. The persistent connection means one SSH login per device for as long as it is sampled,
-  not one per sample; it closes 2 minutes after the device's last sample, so it outlives the
-  longest refresh interval. After a sample of another device times out or exits with 255,
-  Hostswatch closes that device's shared connection (`ssh -O exit`), so a connection left dead by
-  a suspend or a network change does not fail the retry too.
+  `ControlMaster`, `ControlPath`, and `ControlPersist` options are left out and each stream logs
+  in anew. The persistent connection means one SSH login per device for as long as it is sampled,
+  not one per stream; it closes 2 minutes after the device's last stream. After a sample of
+  another device times out or its stream exits with 255, Hostswatch closes that device's shared
+  connection (`ssh -O exit`), so a connection left dead by a suspend or a network change does not
+  fail the retry too.
+- A stream is opened by the first sample of a device, and again by the first sample after a
+  failure, after a change of the refresh interval, or after a change of the device's name. It is
+  killed when its sample fails, when the device stops being sampled, and on disable; in steady
+  state, sampling starts no process.
 - The devices sampled are:
   - this device, when the top bar shows it or the menu is open;
   - every pinned watchable device, always;
@@ -104,7 +115,9 @@ and the preferences window; open it in a browser. Where it and the rules disagre
   the menu cuts the 30-second wait short.
 - A sample fails when the command cannot start, runs longer than 10 seconds, exits with a code
   other than 0, or its output does not hold the `@@end` marker and a `meminfo` section with
-  `MemTotal` and `MemAvailable`. At 10 seconds the sample is settled as failed at once, whether or
+  `MemTotal` and `MemAvailable`. For another device, it runs longer than 10 seconds when its
+  stream prints no block within 10 seconds of the sample's start, and it fails as an exit when its
+  stream ends. At 10 seconds the sample is settled as failed at once, whether or
   not its process has exited and its pipes closed: the process is killed and its reply, if one
   comes later, is ignored. The device then keeps its last values, marked stale, with the error of
   Errors.
@@ -136,7 +149,7 @@ average would not be a current value.
 | Memory pressure | `some avg10` and `full avg10` of `/proc/pressure/memory`, in percent; `n/a` when the file is missing |
 | CPU usage | `1 − Δ(idle + iowait) / Δ(user + nice + system + idle + iowait + irq + softirq + steal)` of the `cpu` line of `/proc/stat`, in percent |
 | Load average | The three first fields of `/proc/loadavg`, with the CPU count: the number of `cpuN` lines of `/proc/stat` |
-| Filesystems | The `df -klPT` rows of local filesystems, without the FUSE ones (type `fuse` or `fuse.*`, such as a cloud drive) and with `df` stopped after 3 seconds, so a hung mount cannot stall the sample; one per distinct device (first column), each at its shortest mount point, sorted by mount point, at most 6; size and used in KiB |
+| Filesystems | The `df -klPT` rows of local filesystems, without the FUSE ones (type `fuse` or `fuse.*`, such as a cloud drive) and with `df` stopped after 3 seconds, so a hung mount cannot stall the sample; one per distinct device (first column), each at its shortest mount point, sorted by mount point, at most 6; size and used in KiB. On this device, the same filesystems come from `/proc/self/mounts` (those `df -l` keeps, less the types the script excludes and FUSE) with their `statfs` size and used, and none when the sizes take over 3 seconds |
 | Disk I/O | Δ sectors read and written (fields 6 and 10 of `/proc/diskstats`) × 512 per second, summed over whole disks: names matching `^(sd[a-z]+\|vd[a-z]+\|xvd[a-z]+\|nvme\d+n\d+\|mmcblk\d+)$` |
 | Network | Δ received and transmitted bytes of `/proc/net/dev` per second, summed over every interface except `lo` and names starting with `veth`, `docker`, `br-`, `virbr`, `cni`, `flannel`, or `tailscale` |
 
@@ -305,10 +318,11 @@ An Adwaita preferences window with one page; every change applies at once.
 ## Security and privacy
 
 - Every command is an argument array, never a shell string built from data: the only shell
-  strings are the fixed collection script and its fixed wrapper.
+  strings are the fixed collection script, its fixed loop, and their fixed wrapper, whose one
+  argument is the refresh interval, an integer of the schema's range.
 - A name is passed to `ssh` only when it is a valid SSH target (see Device names): it cannot start
   with `-`, so it is never read as an option.
-- Hostswatch only reads `/proc` and runs `df` on a device: it writes nothing there beyond what the
+- Hostswatch only reads `/proc` and runs `df` (this device: `statfs`) on a device: it writes nothing there beyond what the
   device's SSH server records of a login, and its SSH sessions forward nothing and run no local
   command. The SSH destination, and any proxy, are the user's own `~/.ssh/config` for the
   device's name.
@@ -390,9 +404,10 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
   tailtray's, the time limit settles the result at once and cancels that call's own
   `Gio.Cancellable`, without waiting for EOF: a child left by the command can hold the pipes open
   (greenlight met it with `gh`). Make
-  the time limit overridable by `HOSTSWATCH_TIMEOUT_SECONDS` for the tests, and the local command
-  by `HOSTSWATCH_LOCAL_COMMAND` (an executable run instead of `sh`, with the same arguments), which
-  the headless scripts point at `scripts/fake-collect`; and this device's name by
+  the time limit overridable by `HOSTSWATCH_TIMEOUT_SECONDS` for the tests, and the local reader
+  by `HOSTSWATCH_LOCAL_COMMAND` (an executable run as `<command> -c <script>` for each sample of
+  this device, in place of reading `/proc`), which the headless scripts point at
+  `scripts/fake-collect`; and this device's name by
   `HOSTSWATCH_LOCAL_NAME`, so headless screenshots never show a real host name.
 - **Pure modules** (no `gi://` import), tested by `node --test`: `parse.js` (script output to a
   sample), `metrics.js` (rates from two samples), `levels.js`, `format.js`, `errors.js`,
