@@ -26,3 +26,5 @@ delivery is recorded as stamps in its tracking issue.
 - `MON` (2026-12-06): the first release: the tailnet device list, sampling this device and the
   others over SSH, the top bar memory chips, the menu with each device's details, pinning, and
   the preferences window. Tracking: #3.
+- `MON2` (2026-12-06): from watching to acting: the top processes by memory in each device's
+  details, and a button that opens `htop` on the device in a terminal, sorted by memory. Tracking: #10.
