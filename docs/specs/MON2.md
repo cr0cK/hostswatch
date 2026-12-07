@@ -1,7 +1,7 @@
 ---
 code: MON2
 status: draft
-version: v0.2
+version: v0.1
 created: 2026-12-06
 builds-on: MON
 tracking: "#10"
@@ -23,6 +23,20 @@ rule below changes it.
   '[:print:]\n' '?'`, under the script's `LC_ALL=C`. Only `sh`, `timeout`, `ps`, `sort`, `head`,
   and `tr` run: nothing new is installed on a device, and the section adds 3 lines to a sample.
   `timeout 2` bounds it as `df` is bounded, so a slow `ps` costs the section, not the sample.
+- This device runs no script (MON, Sampling), and reading every process costs the Shell's main
+  thread, so it reads its processes only while the menu is open, when the details can show them.
+  Its section is then built inside the Shell from `/proc`: the process directories, listed
+  asynchronously, and each one's `status` file (its `Name`, and its `VmRSS` in KiB), read
+  asynchronously at most 16 at a time; a process without `VmRSS` (a kernel thread) is left out.
+  The three largest make the same lines as the script's section, `<rss> <pid> <name>` with every
+  byte of the name that is not printable ASCII turned into `?`, and the same parser reads them.
+  Reads that take longer than 2 seconds make the section `n/a`, as `timeout 2` does, and a process
+  that ends during the read is left out.
+- A sample of this device taken while the menu is closed reads no process: its Processes line
+  reads `Processes …` until a sample taken with the menu open has ended. Opening the menu starts
+  a sample of this device at once when its latest sample has no processes and none runs.
+- With `HOSTSWATCH_LOCAL_COMMAND` set (MON, Technical notes), this device's samples come from that
+  command, `ps` section included, whether or not the menu is open.
 - `tr` turns every byte that is not printable ASCII into `?`: a process can set any name, and a
   name that is not valid UTF-8 must not make the whole output unreadable.
 - A process line is `<rss> <pid> <comm>`: the resident set size in KiB, the process ID, and the
@@ -54,7 +68,8 @@ The expanded details of a watchable device (MON, Menu), with the new lines in bo
 The processes come from the latest sample, stale or not: stale values show at 60 % opacity with
 the rest of the details. Under the details, the **Open htop** item (see Opening htop) shows in
 every state of a watchable device: with values, stale, failed with no values, and while the
-first sample runs (`Sampling…`).
+first sample runs (`Sampling…`). It shows exactly when the device's details do, right below them,
+and moves, hides, and goes with them.
 
 ## Opening htop
 
@@ -105,10 +120,16 @@ first sample runs (`Sampling…`).
   insensitive and reads `Open htop: no terminal found`. Preferences says why under the field.
 - The terminal is spawned as an argument array through `Gio.Subprocess`, and its exit is
   watched without blocking: when it cannot start (missing or not executable), or exits with a
-  status other than 0 (a launcher that found no terminal, such as `xdg-terminal-exec` with no
-  terminal entry), a Shell notification `Hostswatch: could not open a terminal` gives the error's
-  message or the exit status. The next candidate is not tried. Hostswatch never kills it: on
+  status other than 0 within 5 seconds of its start (a launcher that found no terminal, such as
+  `xdg-terminal-exec` with no terminal entry), a Shell notification `Hostswatch: could not open a
+  terminal` gives the error's message or the exit status. A later exit is the window closing,
+  whatever its status (a terminal that stays in the foreground, such as `kitty --`, closed during
+  `htop`): no notification. The next candidate is not tried. Hostswatch never kills it: on
   disable, the terminal stays open and its exit is no longer watched.
+- Each activation opens its own terminal, in the home directory, with the Shell's environment.
+  An activation whose idle callback has not run when the extension is disabled opens nothing.
+- Preferences runs in its own process and looks for the terminals on its own `PATH`, which is the
+  session's `PATH`, as the Shell's is: its placeholder names the terminal it finds there.
 
 ## Preferences
 
@@ -128,8 +149,9 @@ MON's rules hold, with these changes:
   their wrapper. The command `HOLD_SCRIPT` runs is passed as its positional arguments, never
   joined into a string. The device name is an argument of `ssh`, and a remote device gets the
   item only when its name is a valid SSH target (MON, Device names); this device always does.
-- A sample now also runs `ps`, which reads every process's name: the names are shown in the menu
-  and never stored or logged.
+- A sample of another device now also runs `ps`, and a sample of this device taken with the menu
+  open reads each process's `status`: both read every process's name, and the names are shown in
+  the menu and never stored or logged.
 - A process name is shown as plain text: a name such as `<b>x</b>` reads as such, never as
   markup.
 - Opening a terminal is the only action Hostswatch takes on a device, and only when the user
@@ -151,10 +173,11 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
 **Scope**
 - Spec sections: Top processes, Details (the Processes line; the **Open htop** item is
   MON2-P2's), Security and privacy (the `ps` and plain-name rules).
-- The `ps` section of the collection script, its parser in `src/parse.js`, the Processes grid in
-  the details, `scripts/fake-collect` answering a `processes` value per target (raw lines, so a
-  BusyBox-style `12.3m` or a non-ASCII name goes through the real parser), README (the details
-  table) and `docs/screenshots/menu.png`.
+- The `ps` section of the collection script, its parser in `src/parse.js`, this device's reader of
+  `/proc/<pid>/status` in `src/local.js` (the lines it builds from the files' text in a pure
+  function of `src/parse.js`), the Processes grid in the details, `scripts/fake-collect` answering a `processes` value per target (raw lines, so a
+  BusyBox-style `12.3m` or a non-ASCII name goes through the real parser; `local` included), README
+  (the details table) and `docs/screenshots/menu.png`.
 
 **Temporary restrictions**
 - No **Open htop** item, no **Terminal** preferences group, no `terminal-command` key.
@@ -166,6 +189,13 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
   processes, largest first; with `ps` replaced by a script that sleeps 5 s, the sample still
   succeeds within 10 s and the section is `n/a`; with a process renamed to a name holding a
   byte above 127 (`printf` into `/proc/self/comm`), the sample still reads.
+- Unit tests of the lines built from `status` files: the three largest in order, a name holding
+  spaces, a name with a byte above 127 turned into `?`, a `status` without `VmRSS` left out, a
+  file that cannot be read left out, and fewer than 3 processes; and of this device's reader with
+  its file reads injected: no `status` file is read while the menu is closed.
+- `scripts/verify.sh` on GNOME Shell 49 and 51, without the fake for this device (the real
+  reader): with the menu open, its Processes line lists 3 processes, sizes in decreasing order,
+  and no process was started.
 - `scripts/verify.sh` on GNOME Shell 49 and 51: the details of this device and of a remote
   device list their 3 processes in the section's order, with sizes and percents right-aligned on
   one edge and only the numbers bold; a name `<b>x</b>` reads as written; a device whose `ps`
@@ -198,19 +228,30 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
   with the exact array for this device and for a remote device; the item shows while the first
   sample runs, after a failed first sample, and with stale values; the automatic choice follows
   the table's order; a set **Terminal command** with quotes is used instead, through the real
-  `GLib.shell_parse_argv`; an unclosed quote and an empty search path make the item insensitive,
-  reading `Open htop: no terminal found`; a set command whose program is missing, and a fake
-  that exits with 1, each show the notification; the preferences group shows the automatic
+  `GLib.shell_parse_argv`; an unclosed quote and a search path with no terminal in it make the
+  item insensitive, reading `Open htop: no terminal found`; a set command whose program is
+  missing, and a fake that exits with 1 at once, each show the notification, and a fake that exits
+  with 1 after 6 seconds shows none; disabling the extension with a fake terminal running leaves
+  it running and notifies nothing; the preferences group shows the automatic
   choice in its placeholder and the error under an unclosed quote.
 
 **Prototype**
-- Before writing the item, on the owner's graphical session (Fedora 43, GNOME 49): run the real
-  program, held by `HOLD_SCRIPT`, through `gnome-terminal --` for this device and for a remote
-  device of the tailnet, and through `ptyxis --new-window --` on the other machine where it is
-  installed. Check that the window runs it, that `htop --sort-key PERCENT_MEM` sorts by memory
-  (htop 3), that the fallback `top -o +%MEM` does on a device without `htop`, that a failed
-  login keeps the window open until <kbd>Enter</kbd>, and that the window closes when the program
-  exits. A form that does not hold changes this spec first.
+- Before writing the item, the implementer runs the real program, held by `HOLD_SCRIPT`, through
+  the real `ptyxis --new-window --`, in the headless GNOME Shell of `scripts/verify.sh` (a real
+  Wayland session, so the window can be screenshot), and answers each check yes or no from the
+  screenshots:
+  1. the window opens and runs the program;
+  2. for this device, `htop` sorted by memory (`MEM%` marked as the sort column), or, without
+     `htop`, `top` sorted by `%MEM`, largest first;
+  3. for a remote device reachable over SSH from the test session, the same; with none
+     reachable, the check is recorded as not run;
+  4. a failed login (`ssh` to a name that does not resolve) keeps the window open on the
+     `exited with 255` line until <kbd>Enter</kbd>;
+  5. the window closes when the program exits.
+- The answers, without any device name, go in the PR text. A check that fails changes this
+  spec first: the terminal's arguments, or its row of the table. The other rows of the table
+  (`xdg-terminal-exec`, `gnome-terminal`, `kgx`) are not run by the prototype, and the README
+  says that ptyxis is the terminal tested.
 
 **Technical notes**
 - `HOSTSWATCH_TERMINAL_PATH`, read at enable like the other `HOSTSWATCH_*` variables, replaces
