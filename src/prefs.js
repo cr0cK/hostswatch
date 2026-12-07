@@ -4,6 +4,8 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import {normalizePins} from './devices.js';
+import {automaticTerminal, chooseTerminal, terminalHint} from './terminal.js';
+import {terminalEnvironment} from './terminal-env.js';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 /** A spin row bound to an integer key, with its range. */
@@ -67,6 +69,37 @@ function pinnedGroup(settings) {
     return group;
 }
 
+/**
+ * The Terminal command entry: its placeholder names the terminal the empty field means, and the
+ * line under it says what runs, or why the command counts as no terminal. The choice comes from
+ * this process's own environment, which is the Shell's: both start from the session's.
+ */
+function terminalGroup(settings) {
+    const group = new Adw.PreferencesGroup({title: 'Terminal'});
+    const row = new Adw.ActionRow({title: 'Terminal command', use_markup: false, subtitle_lines: 0});
+    const entry = new Gtk.Entry({valign: Gtk.Align.CENTER, width_chars: 24, hexpand: true});
+    row.add_suffix(entry);
+    row.activatable_widget = entry;
+    group.add(row);
+    const environment = terminalEnvironment();
+    const refresh = () => {
+        const command = settings.get_string('terminal-command');
+        const hint = terminalHint(chooseTerminal(command, environment), automaticTerminal(environment));
+        entry.placeholder_text = hint.placeholder;
+        row.subtitle = hint.description;
+        // Only a command that is set can be wrong: an empty field is the automatic choice.
+        if (hint.invalid && command !== '')
+            entry.add_css_class('error');
+        else
+            entry.remove_css_class('error');
+    };
+    settings.bind('terminal-command', entry, 'text', Gio.SettingsBindFlags.DEFAULT);
+    const id = settings.connect('changed::terminal-command', refresh);
+    group.connect('destroy', () => settings.disconnect(id));
+    refresh();
+    return group;
+}
+
 export default class HostswatchPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
@@ -102,6 +135,8 @@ export default class HostswatchPreferences extends ExtensionPreferences {
         pairThresholds(settings, 'memory-warning', memoryCritical, 'memory-critical');
         pairThresholds(settings, 'pressure-warning', pressureCritical, 'pressure-critical');
         page.add(thresholds);
+
+        page.add(terminalGroup(settings));
 
         page.add(pinnedGroup(settings));
 

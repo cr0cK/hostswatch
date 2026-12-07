@@ -25,6 +25,8 @@ begin() {
     for key in show-this-device memory-warning memory-critical pressure-warning pressure-critical pinned-devices; do
         gsettings reset "$HL_SCHEMA" "$key"
     done
+    gsettings reset "$HL_SCHEMA" terminal-command
+    terminals_set ptyxis
     gsettings set "$HL_SCHEMA" refresh-interval "${2:-60}"
     shell_eval "GLib.unsetenv('HOSTSWATCH_TIMEOUT_SECONDS'); 'ok'" >/dev/null
     menu_close_quiet
@@ -711,6 +713,306 @@ expand nDEV2
 check "a 12.3m line reads Processes n/a" test "$(shell_eval "$NLINES.map(l => l.name.text).join('|')")" = "n/a"
 check "and its sample did not fail" test "$(shell_eval "$STATE('nDEV2').error === null")" = true
 menu_close
+
+# --- Open htop (MON2-P2) ------------------------------------------------------------------------
+# The text of the fixed scripts, as the spec gives them: the arrays below are checked against it.
+HOLD_TEXT='"$@"; s=$?; [ "$s" -eq 0 ] || { printf '"'"'\n%s exited with %s. Press Enter to close.\n'"'"' "$1" "$s"; read -r _; }; exit 0'
+HTOP_TEXT='export LC_ALL=C; command -v htop >/dev/null 2>&1 && exec htop --sort-key PERCENT_MEM; top -o +%MEM 2>/dev/null || exec top'
+OPEN="$ENTRY('local').open"
+TERMLOG=$HOSTSWATCH_FAKE_DIR/terminal.log
+term_count() {
+    wc -l <"$TERMLOG" 2>/dev/null || echo 0
+}
+# Waits until the fake terminal has run $1 times in all.
+wait_terminal() {
+    local _
+    for _ in $(seq 100); do
+        [[ $(term_count) -ge $1 ]] && return 0
+        sleep 0.2
+    done
+    echo "Timed out waiting for terminal run $1"
+    HL_FAILURES=$((HL_FAILURES + 1))
+    return 1
+}
+# A field of the Nth run of the fake terminal, as a Python expression on its record `r`.
+term_get() {
+    python3 -c 'import json, sys
+r = json.loads(open(sys.argv[1]).read().splitlines()[int(sys.argv[2]) - 1])
+print(eval(sys.argv[3]))' "$TERMLOG" "$1" "$2"
+}
+# The arguments of the Nth run, and the same words as JSON.
+term_argv() {
+    term_get "$1" "json.dumps(r['argv'])"
+}
+json_args() {
+    python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@"
+}
+notices() {
+    shell_eval "Main.messageTray.getSources().flatMap(s => s.notifications).map(n => n.title + ': ' + n.body).join('|')"
+}
+clear_notices() {
+    shell_eval "Main.messageTray.getSources().forEach(s => s.destroy()); 'ok'" >/dev/null
+}
+# The program for this device and for agent-01, after the terminal's own arguments.
+LOCAL_PROGRAM=(sh -c "$HOLD_TEXT" hostswatch sh -c "$HTOP_TEXT")
+REMOTE_PROGRAM=(sh -c "$HOLD_TEXT" hostswatch ssh -t -o BatchMode=no -o ClearAllForwardings=yes -o ForwardAgent=no
+    -o ForwardX11=no -o PermitLocalCommand=no agent-01 "exec sh -c '$HTOP_TEXT'")
+# Opens the menu with a device expanded.
+open_expanded() {
+    menu_open
+    expand "$1"
+}
+
+begin "Open htop: the pointer closes the menu, then runs the terminal with the program for this device" 2
+wait_state "s.sample !== null"
+open_expanded local
+check "the item reads Open htop, sensitive, right below the details" test "$(shell_eval "(() => {
+    const children = $HL_EXT._list.box.get_children();
+    const item = $OPEN;
+    return [item.label.text, item.reactive, item.visible,
+        children.indexOf(item) === children.indexOf($DETAILS.item) + 1].join('|');
+})()")" = "Open htop|true|true|true"
+pointer_park
+menu_shot "$SHOTS/menu-htop.png"
+pointer_click "$OPEN"
+wait_terminal 1
+check "the fake terminal ran once, the automatic ptyxis, with its arguments and the program" \
+    test "$(term_get 1 "r['name']"):$(term_argv 1)" = "ptyxis:$(json_args --new-window -- "${LOCAL_PROGRAM[@]}")"
+check "the menu was closed when it ran" test "$(term_get 1 "r['menuOpen']")" = False
+check "it ran in the home directory" test "$(term_get 1 "r['cwd']")" = "$HOME"
+check "with the activation token or startup ID of a Shell launch" test "$(term_get 1 "r['activation']")" = True
+check "the menu is closed" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = false
+check "nothing was notified" test "$(notices)" = ""
+
+begin "Open htop: the keyboard does the same, for another device" 2
+menu_open
+expand nDEV1
+wait_for "$HL_EXT._sampler.state('nDEV1').sample !== null" 20
+shell_eval "$ENTRY('nDEV1').open.grab_key_focus(); 'ok'" >/dev/null
+sleep 0.3
+check "the item holds the key focus" test "$(shell_eval "$ENTRY('nDEV1').open.has_key_focus()")" = true
+key_press Return
+wait_terminal 1
+check "the fake terminal ran with the ssh program for the device" \
+    test "$(term_argv 1)" = "$(json_args --new-window -- "${REMOTE_PROGRAM[@]}")"
+check "the menu was closed when it ran" test "$(term_get 1 "r['menuOpen']")" = False
+check "the menu is closed" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = false
+
+begin "Open htop: the terminal is spawned only once the menu has closed" 2
+wait_state "s.sample !== null"
+open_expanded local
+# A menu that refuses to close: the activation closes it, and nothing may run before it has.
+shell_eval "globalThis.__menuClose = $HL_EXT._indicator.menu.close; $HL_EXT._indicator.menu.close = () => {}; 'ok'" >/dev/null
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+sleep 1.5
+check "with the menu still open, no terminal has run" test "$(term_count)" = 0
+shell_eval "delete $HL_EXT._indicator.menu.close; $HL_EXT._indicator.menu.close(); 'ok'" >/dev/null
+wait_terminal 1
+check "once it closes, the terminal runs, with the menu closed" test "$(term_get 1 "r['menuOpen']")" = False
+
+begin "Open htop: the item shows while the first sample runs, after a failed first sample, and with stale values" 2
+fake_set local.sleep 4
+ext_reload
+open_expanded local
+check "while the first sample runs: the details read Sampling… and the item is there" test "$(shell_eval "[$DETAILS.sampling.visible, $OPEN.visible, $OPEN.reactive, $OPEN.label.text].join('|')")" = "true|true|true|Open htop"
+pointer_park
+menu_shot "$SHOTS/menu-htop-sampling.png"
+menu_close
+begin "Open htop: after a failed first sample"
+fake_set local.fail "2 sh: boom"
+ext_reload
+wait_state "s.error !== null"
+open_expanded local
+check "the error shows and the item is there" test "$(shell_eval "[$DETAILS.error.visible, $OPEN.visible, $OPEN.reactive, $OPEN.label.text].join('|')")" = "true|true|true|Open htop"
+pointer_park
+menu_shot "$SHOTS/menu-htop-failed.png"
+terminals_set ptyxis
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_terminal 1
+check "it still opens the terminal, where the error can be answered" test "$(term_get 1 "r['name']")" = ptyxis
+begin "Open htop: with stale values" 2
+wait_state "s.sample !== null"
+fake_set local.fail "1 oops"
+wait_state "s.stale"
+open_expanded local
+check "the stale details and the item are there" test "$(shell_eval "[$DETAILS.updated.visible, $OPEN.visible, $OPEN.reactive].join('|')")" = "true|true|true"
+pointer_park
+menu_shot "$SHOTS/menu-htop-stale.png"
+menu_close
+check "the item goes with the details when the device is collapsed" test "$(shell_eval "(() => {
+    $HL_EXT._expanded = null; $HL_EXT._render();
+    return [$DETAILS.item.visible, $OPEN.visible].join('|');
+})()")" = "false|false"
+
+begin "Open htop: the automatic choice follows the table's order"
+names=(xdg-terminal-exec ptyxis gnome-terminal kgx)
+args=("" "--new-window --" "--" "--")
+for i in 0 1 2 3; do
+    # Every terminal from this one on is installed: the first of the table wins.
+    terminals_set "${names[@]:i}"
+    open_expanded local
+    shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+    wait_terminal $((i + 1))
+    # shellcheck disable=SC2086
+    check "with ${names[i]} the first found, it runs with ${args[i]:-no argument} before the program" \
+        test "$(term_get $((i + 1)) "r['name']"):$(term_argv $((i + 1)))" = "${names[i]}:$(json_args ${args[i]} "${LOCAL_PROGRAM[@]}")"
+done
+
+begin "Open htop: a set Terminal command with quotes replaces the automatic choice"
+ln -sf "$HL_ROOT/scripts/fake-terminal" "$WORK/bin/kitty"
+gsettings set "$HL_SCHEMA" terminal-command "kitty --title 'two words' --"
+sleep 0.5
+open_expanded local
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_terminal 1
+check "the set command runs, split by GLib's shell parser, before the program" \
+    test "$(term_get 1 "r['name']"):$(term_argv 1)" = "kitty:$(json_args --title 'two words' -- "${LOCAL_PROGRAM[@]}")"
+check "and the automatic ptyxis did not" test "$(term_count)" = 1
+
+begin "Open htop: an unclosed quote counts as no terminal"
+gsettings set "$HL_SCHEMA" terminal-command "kitty --title 'x"
+sleep 0.5
+open_expanded local
+check "the item is insensitive and reads no terminal found" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "false|Open htop: no terminal found"
+pointer_park
+menu_shot "$SHOTS/menu-no-terminal.png"
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+sleep 1
+check "activating it runs nothing" test "$(term_count)" = 0
+check "the menu stays open" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = true
+menu_close
+
+begin "Open htop: a command that splits into nothing, and a search path with no terminal"
+gsettings set "$HL_SCHEMA" terminal-command "   "
+sleep 0.5
+open_expanded local
+check "a blank command is no terminal" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "false|Open htop: no terminal found"
+menu_close
+gsettings reset "$HL_SCHEMA" terminal-command
+terminals_set
+open_expanded local
+check "an empty search path finds none: the item is insensitive" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "false|Open htop: no terminal found"
+menu_close
+terminals_set kgx
+open_expanded local
+check "a terminal installed since is found when the menu opens" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "true|Open htop"
+menu_close
+
+begin "Open htop: a terminal that cannot start, or exits with 1 at once, is notified"
+clear_notices
+gsettings set "$HL_SCHEMA" terminal-command "nonesuch-terminal --"
+sleep 0.5
+open_expanded local
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_for "Main.messageTray.getSources().flatMap(s => s.notifications).length > 0" 10
+check "a missing program shows the notification with the error" \
+    grep -qE '^Hostswatch: could not open a terminal: .*nonesuch-terminal' <<<"$(notices)"
+clear_notices
+gsettings reset "$HL_SCHEMA" terminal-command
+fake_set terminal.exit 1
+sleep 0.5
+open_expanded local
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_for "Main.messageTray.getSources().flatMap(s => s.notifications).length > 0" 10
+check "a fake that exits with 1 at once shows the notification with the status" \
+    grep -qE '^Hostswatch: could not open a terminal: .*code 1' <<<"$(notices)"
+
+begin "Open htop: an exit with 1 after 6 seconds is the window closing, and exit 0 is quiet"
+clear_notices
+fake_set terminal.exit 1
+fake_set terminal.delay 6
+open_expanded local
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_terminal 1
+sleep 9
+check "a fake that exits with 1 after 6 s shows none" test "$(notices)" = ""
+fake_unset terminal.exit
+fake_unset terminal.delay
+open_expanded local
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_terminal 2
+sleep 2
+check "a fake that exits with 0 shows none" test "$(notices)" = ""
+
+begin "Open htop: disabling the extension leaves the terminal running and notifies nothing"
+clear_notices
+fake_set terminal.hold 1
+for after in disable reload; do
+    rm -f "$HOSTSWATCH_FAKE_DIR/terminal.pid"
+    open_expanded local
+    shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+    for _ in $(seq 50); do
+        [[ -s $HOSTSWATCH_FAKE_DIR/terminal.pid ]] && break
+        sleep 0.2
+    done
+    pid=$(cat "$HOSTSWATCH_FAKE_DIR/terminal.pid")
+    if [[ $after == disable ]]; then
+        shell_eval "Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
+    else
+        ext_reload
+    fi
+    sleep 1
+    check "after $after, the terminal is still running" kill -0 "$pid"
+    kill -9 "$pid"
+    sleep 2
+    check "after $after, its death notifies nothing" test "$(notices)" = ""
+    [[ $after == disable ]] && { shell_eval "Main.extensionManager.enableExtension('$HL_UUID')" >/dev/null; wait_for "Main.extensionManager.lookup('$HL_UUID')?.state === 1"; }
+done
+
+# --- Preferences: the Terminal group ----------------------------------------------------------
+prefs_shot() {
+    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Screenshot \
+        --method org.gnome.Shell.Screenshot.ScreenshotWindow true false false "$1" >/dev/null
+}
+# The number of pixels that differ between two screenshots, from the top of the page down to $3.
+diff_pixels() {
+    magick "$1" "$2" -alpha off -crop "1280x${3}+0+0" +repage -compose difference -composite -threshold 0 -colorspace Gray \
+        -format '%[fx:round(mean*w*h)]' info:
+}
+# The number of pixels of a screenshot in the colour of an invalid entry.
+red_pixels() {
+    magick "$1" -alpha off -fuzz 12% -fill black +opaque '#ff7b63' -fill white -opaque '#ff7b63' -colorspace Gray \
+        -format '%[fx:round(mean*w*h)]' info:
+}
+
+begin "Preferences: the Terminal group shows the automatic choice and the error under an unclosed quote" 2
+gnome-extensions prefs "$HL_UUID" >/dev/null 2>&1 &
+wait_for "!!$PREFS" 90
+# Maximized, so the whole page shows without scrolling.
+shell_eval "$PREFS.maximize(); $PREFS.activate(global.get_current_time()); 'ok'" >/dev/null
+sleep 2
+prefs_shot "$SHOTS/prefs-terminal-auto.png"
+check "automatic with ptyxis found: no invalid entry" test "$(red_pixels "$SHOTS/prefs-terminal-auto.png")" = 0
+# The preferences window chooses again when the setting changes: make it change and change back.
+rechoose() {
+    gsettings set "$HL_SCHEMA" terminal-command "x"
+    sleep 0.5
+    gsettings reset "$HL_SCHEMA" terminal-command
+    sleep 1
+}
+terminals_set kgx
+rechoose
+prefs_shot "$SHOTS/prefs-terminal-kgx.png"
+# The Terminal group starts at about 650 px from the top of the maximized window.
+check "the page above the Terminal group does not change with the terminal found" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" 640)" = 0
+check "the placeholder and the line under it follow the terminal found (kgx, not ptyxis)" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" 1168)" -gt 100
+gsettings set "$HL_SCHEMA" terminal-command "kitty --title 'x"
+sleep 1
+prefs_shot "$SHOTS/prefs-terminal-bad.png"
+check "an unclosed quote marks the entry as invalid" test "$(red_pixels "$SHOTS/prefs-terminal-bad.png")" -gt 50
+gsettings set "$HL_SCHEMA" terminal-command "alacritty -e"
+sleep 1
+prefs_shot "$SHOTS/prefs-terminal-set.png"
+check "a command that splits is valid again" test "$(red_pixels "$SHOTS/prefs-terminal-set.png")" = 0
+terminals_set
+rechoose
+prefs_shot "$SHOTS/prefs-terminal-none.png"
+check "with no terminal found the placeholder and the line change" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-kgx.png" "$SHOTS/prefs-terminal-none.png" 1168)" -gt 100
+shell_eval "$PREFS.delete(global.get_current_time()); 'ok'" >/dev/null
+sleep 1
 
 begin "Preferences: the pinned devices group lists the pins and unpins"
 gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nDEV2', 'nas')]"

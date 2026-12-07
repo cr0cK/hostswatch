@@ -24,6 +24,8 @@ import {COLLECT_SCRIPT, parseSample, STREAM_SCRIPT} from './parse.js';
 import {CommandRunner} from './runner.js';
 import {Sampler} from './sampler.js';
 import {Streams} from './stream.js';
+import {chooseTerminal, failedToOpen, openItemView, programArgv} from './terminal.js';
+import {terminalEnvironment} from './terminal-env.js';
 import {chipView, processRows, sameView, STALE_OPACITY} from './views.js';
 
 // Pixels kept free between the chips and the clock, and between two chips.
@@ -323,6 +325,11 @@ export default class HostswatchExtension extends Extension {
         // that with a command run as `sh -c <script>` would be: the headless runs answer from a
         // fake that way.
         this._localCommand = GLib.getenv('HOSTSWATCH_LOCAL_COMMAND') || null;
+        // Each terminal this extension spawns is watched under the token of its own enable: a
+        // disable never kills it, and its exit after a disable notifies nothing.
+        this._terminalToken = {};
+        this._terminalEnvironment = terminalEnvironment();
+        this._terminal = this._chooseTerminal();
         this._ssh = CommandRunner.find('ssh');
         this._tailscale = CommandRunner.find('tailscale');
         this._controlOptions = this._controlMaster();
@@ -346,7 +353,9 @@ export default class HostswatchExtension extends Extension {
 
         this._buildIndicator();
         this._buildMenu();
-        this._settingsId = this._settings.connect('changed', () => {
+        this._settingsId = this._settings.connect('changed', (_settings, key) => {
+            if (key === 'terminal-command')
+                this._terminal = this._chooseTerminal();
             this._updateTargets();
             this._render();
         });
@@ -356,6 +365,7 @@ export default class HostswatchExtension extends Extension {
     }
 
     disable() {
+        this._terminalToken = null;
         for (const [object, id] of this._panelSignals ?? [])
             object.disconnect(id);
         this._panelSignals = null;
@@ -390,6 +400,11 @@ export default class HostswatchExtension extends Extension {
         this._chips = null;
         this._entries = null;
         this._settings = null;
+    }
+
+    /** The terminal Open htop runs in, from the setting and this process's environment. */
+    _chooseTerminal() {
+        return chooseTerminal(this._settings.get_string('terminal-command'), this._terminalEnvironment);
     }
 
     _setTimer(milliseconds, callback) {
@@ -607,8 +622,11 @@ export default class HostswatchExtension extends Extension {
                 if (chosen)
                     this._expanded = chosen;
             }
-            if (open)
+            if (open) {
                 this._readStatus();
+                // A terminal may have been installed since the last choice.
+                this._terminal = this._chooseTerminal();
+            }
             this._updateTargets();
             if (open)
                 this._sampler.menuOpened();
@@ -705,9 +723,16 @@ export default class HostswatchExtension extends Extension {
             this._render();
         });
         const details = new Details();
+        // Under the details, indented like them. Like the rows, it never emits `activate`: the
+        // list's section is not linked to the menu, so the handler closes the menu itself.
+        const open = new KeepOpenMenuItem({style_class: 'hostswatch-open'});
+        open.label = new St.Label({y_align: Clutter.ActorAlign.CENTER});
+        open.add_child(open.label);
+        open.onActivate(() => this._openHtop(open.device));
         this._list.addMenuItem(row);
         this._list.addMenuItem(details.item);
-        entry = {row, details};
+        this._list.addMenuItem(open);
+        entry = {row, details, open};
         this._entries.set(device.id, entry);
         return entry;
     }
@@ -829,20 +854,22 @@ export default class HostswatchExtension extends Extension {
             if (!listed.has(id)) {
                 entry.row.destroy();
                 entry.details.item.destroy();
+                entry.open.destroy();
                 this._entries.delete(id);
             }
         }
         if (this._expanded && !listed.has(this._expanded))
             this._expanded = null;
         devices.forEach((device, index) => {
-            const {row, details} = this._entry(device);
+            const {row, details, open} = this._entry(device);
             // Moving an item re-adds its actor, even to the place it has already.
-            if (this._list.box.get_child_at_index(index * 2) !== row)
-                this._list.moveMenuItem(row, index * 2);
-            if (this._list.box.get_child_at_index(index * 2 + 1) !== details.item)
-                this._list.moveMenuItem(details.item, index * 2 + 1);
+            [row, details.item, open].forEach((item, offset) => {
+                if (this._list.box.get_child_at_index(index * 3 + offset) !== item)
+                    this._list.moveMenuItem(item, index * 3 + offset);
+            });
             this._renderRow(row, device);
             this._renderDetails(details, device);
+            this._renderOpen(open, device, details.item.visible);
         });
     }
 
@@ -937,6 +964,85 @@ export default class HostswatchExtension extends Extension {
             const when = relativeTime(age);
             details.updated.text = when === 'now' ? 'Updated just now' : `Updated ${when} ago`;
         }
+    }
+
+    /** Open htop shows exactly when the details do, whatever the last sample did. */
+    _renderOpen(open, device, shown) {
+        open.device = device;
+        open.visible = shown;
+        const view = openItemView(this._terminal);
+        if (open.label.text !== view.label)
+            open.label.text = view.label;
+        open.setSensitive(view.sensitive);
+    }
+
+    /**
+     * Opens the terminal on a device, once the menu has closed so that it is gone before the
+     * window opens. The list's section is not linked to the menu, so this closes it itself.
+     */
+    _openHtop(device) {
+        if (!this._terminal.argv || !device)
+            return;
+        const argv = [...this._terminal.argv, ...programArgv(device)];
+        // The time of the activation gives the terminal's window the focus.
+        const timestamp = global.get_current_time();
+        const token = this._terminalToken;
+        const menu = this._indicator.menu;
+        if (!menu.isOpen) {
+            this._spawnTerminal(argv, timestamp, token);
+            return;
+        }
+        const id = menu.connect('open-state-changed', (_menu, open) => {
+            if (open)
+                return;
+            menu.disconnect(id);
+            // A disable before the menu closed opens nothing.
+            if (this._terminalToken === token)
+                this._spawnTerminal(argv, timestamp, token);
+        });
+        menu.close();
+    }
+
+    /**
+     * Spawns a terminal in the home directory, with the environment and the activation token of a
+     * Shell launch so that its window can take the focus, and watches its exit without blocking.
+     * Never killed: it stays open on disable. One that cannot start, or fails within a few seconds
+     * of its start (a launcher that found no terminal), is notified; a later exit is the window
+     * closing.
+     */
+    _spawnTerminal(argv, timestamp, token) {
+        const title = 'Hostswatch: could not open a terminal';
+        let terminal;
+        const context = global.create_app_launch_context(timestamp, -1);
+        // The context's environment holds no token: what it hands out as the startup notification
+        // ID is the activation token, which a launch of an application sets in the child's
+        // environment as XDG_ACTIVATION_TOKEN, and as DESKTOP_STARTUP_ID for older toolkits.
+        const startupId = context.get_startup_notify_id(null, []);
+        try {
+            const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
+            launcher.set_cwd(GLib.get_home_dir());
+            launcher.set_environ(context.get_environment());
+            if (startupId) {
+                launcher.setenv('XDG_ACTIVATION_TOKEN', startupId, true);
+                launcher.setenv('DESKTOP_STARTUP_ID', startupId, true);
+            }
+            terminal = launcher.spawnv(argv);
+        } catch (error) {
+            if (startupId)
+                context.launch_failed(startupId);
+            Main.notifyError(title, error.message);
+            return;
+        }
+        const started = GLib.get_monotonic_time();
+        terminal.wait_check_async(null, (_terminal, result) => {
+            try {
+                terminal.wait_check_finish(result);
+            } catch (error) {
+                const elapsed = (GLib.get_monotonic_time() - started) / 1000;
+                if (this._terminalToken === token && failedToOpen(elapsed))
+                    Main.notifyError(title, error.message);
+            }
+        });
     }
 
     _cpuText(sample, rates) {

@@ -42,10 +42,29 @@ shown as plain text and kept in memory only.
 When a sample fails, the chip keeps its last values, dimmed, and the menu says why and when they
 were last updated.
 
+## Opening htop
+
+**Open htop**, under a device's details, closes the menu and opens `htop` on that device in a
+terminal, sorted by memory: when a chip turns red, the culprit is one click away. For another
+device it runs `ssh -t <name>` and asks for what the login needs (a new host key, a password); an
+`ssh` that fails keeps the window open on its error until you press Enter. Without `htop` on the
+device, it runs `top` sorted by memory. Hostswatch itself never sends a signal.
+
+To kill a process in `htop`: select it, press <kbd>F9</kbd> or <kbd>k</kbd>, check the signal
+(`15 SIGTERM`) and that no other process is tagged, then press <kbd>Enter</kbd>.
+
+The terminal is the first of `xdg-terminal-exec`, `ptyxis`, `gnome-terminal`, and `kgx` found on
+`PATH`, or the **Terminal command** of the preferences, such as `kitty --`, `alacritty -e`, or
+`wezterm start --`: the program to run is appended to it. The command is split like a shell
+command line, so quotes work. With no terminal, the item reads `Open htop: no terminal found`;
+a terminal that cannot start, or exits with an error within 5 seconds, shows a notification.
+Only `ptyxis` has been tried with the real program; the other terminals follow the same
+convention, and `htop` is the program you opened: it may save its own settings on the device.
+
 ## Preferences
 
-Show this device in the top bar, the refresh interval (5 s by default), the four thresholds, and
-the pinned devices.
+Show this device in the top bar, the refresh interval (5 s by default), the four thresholds, the
+terminal that Open htop runs in, and the pinned devices.
 
 ![The preferences window](docs/screenshots/preferences.png)
 
@@ -79,6 +98,7 @@ another tailnet and VPN relays are never logged into.
 Hostswatch only reads: it runs `sh -c` with a fixed script that reads `/proc` and runs `df` and
 `ps`, over SSH, reads this device's `/proc` itself, calls `tailscale status`, and stores nothing
 but its preferences. The process names it reads stay in memory: they are never written or logged.
+Its one action is opening a terminal when you activate **Open htop**; what you do there is yours.
 
 ## Contributing
 

@@ -113,6 +113,9 @@
 .hostswatch-details {
   padding-left: 2.2em;
 }
+.hostswatch-open {
+  padding-left: 2.2em;
+}
 .hostswatch-line {
   spacing: 8px;
   padding: 1px 0;
