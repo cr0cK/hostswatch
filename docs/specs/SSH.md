@@ -16,10 +16,13 @@ such a device in the preferences by the name they give `ssh`, an alias of their 
 or a host name; the path to the machine (address, user, key, port, `ProxyJump`) stays in
 `~/.ssh/config`, which already chooses it. A declared device is then sampled, pinned, and shown
 like a tailnet device, and Hostswatch works without Tailscale at all. Every MON and MON2 rule
-holds unless a rule below changes it. SSH replaces these parts of MON: in Audience and
-environment, that the `tailscale` CLI is what lists the other devices and that without it only
-this device is watched; in Out of scope, "devices outside the tailnet"; and in Menu, when the
-status line shows.
+holds unless a rule below changes it. Since the device list grows, SSH also clears the device
+rows: the pin button leaves them for the details, next to **Open htop**. SSH replaces these parts
+of MON and MON2: in MON's Audience and environment, that the `tailscale` CLI is what lists the
+other devices and that without it only this device is watched; in MON's Out of scope, "devices
+outside the tailnet"; in MON's Menu, when the status line shows and what follows a row's name;
+MON's Pinning, but for the pin storage; and in MON2, the **Open htop** item, which becomes a
+button of the action line.
 
 ## SSH devices
 
@@ -64,19 +67,47 @@ status line shows.
 - The **status line** (MON, Menu) shows when `tailscale` fails, except when it is not found on
   `PATH` and at least one SSH device is declared: a user who watches only SSH devices may not use
   Tailscale at all. Every other failure still shows it.
-- An SSH device's row is a watchable device's row (MON, Menu), with these differences:
+- A device row shows, after the name, a **tag** in dim text, separated from the name by ` · `:
+  `this device` on this device's row (`litua · this device`), `ssh` on an SSH device's row
+  (`fractal · ssh`), and nothing on a tailnet device's row. Rows carry no pin button: pinning is
+  in the details (see Pinning).
+- An SSH device's row is otherwise a watchable device's row (MON, Menu), with these differences:
   - its dot is green after a successful sample, and grey before its first sample ends and while
     its last sample failed: there is no `Online` to read;
-  - its name is followed by `ssh` in dim text, then by the pin button, so the user can tell it
-    from a tailnet device;
   - it is never `off` and never shows `last seen`.
 - An SSH device's chip (MON, Top bar) follows MON's rules for a watchable device: `…` while its
   first sample runs, `—` after a failed one. It is never `off`.
 
+## Action line
+
+- Under the expanded details of a watchable device, in place of MON2's **Open htop** item, one
+  **action line** holds the device's actions side by side, indented like the details:
+  **Open htop**, then, on any device but this one, the pin action, **Pin to top bar** or **Unpin
+  from top bar**, with the `view-pin-symbolic` icon before its text.
+- It shows exactly when MON2's **Open htop** item did: in every state of a watchable device's
+  details, right below them, and it moves, hides, and goes with them.
+- **Open htop** keeps every MON2 rule: activating it closes the menu, then opens the terminal;
+  with no terminal it is insensitive and reads `Open htop: no terminal found`.
+- Activating the pin action pins or unpins the device (see Pinning), leaves the menu open and
+  the device expanded, and its text switches at once.
+- Each action is focusable: the keyboard reaches the action line from the details with
+  <kbd>Down</kbd>, moves between its actions with <kbd>Left</kbd> and <kbd>Right</kbd>, and
+  activates one with <kbd>Enter</kbd> or <kbd>Space</kbd>. Each action's accessible name is its
+  text.
+
 ## Pinning
 
-- An SSH device is pinned as any device (MON, Pinning), under its ID `ssh:<SSH name>` and its
-  SSH name.
+- MON's pin storage holds: pins are `(ID, name)` pairs in `pinned-devices`, at most 5, in pin
+  order, each stored name refreshed when the list shows a new name for the ID. Pinning adds the
+  device at the end; unpinning removes it. The top bar updates at once, and unpinned devices are
+  no longer sampled once the menu closes.
+- A device is pinned and unpinned from its action line, or with <kbd>P</kbd> on its focused row,
+  for any device but this one. <kbd>P</kbd> works on every row, so a device that is not watchable,
+  and has no details (an offline device), can still be pinned or unpinned from the keyboard; the
+  **Pinned devices** preferences group unpins any pin too.
+- With 5 devices pinned, an unpinned device's pin action is insensitive and reads `Top bar full
+  (5 pinned)`, and <kbd>P</kbd> does nothing on its row.
+- An SSH device is pinned as any device, under its ID `ssh:<SSH name>` and its SSH name.
 - Removing an SSH device in the preferences also removes its pin, so no chip is left with `—`
   for a device the user removed.
 
@@ -115,9 +146,47 @@ but Linux.
 
 Each plan is one PR, delivered in order. Its delivery is stamped on the tracking issue, #31.
 
-### SSH-P1: SSH devices
+### SSH-P1: row tags, action line, pinning from the details
 
-**Scope**: every section of this spec.
+**Scope**: Menu (the tag after a row's name, for this device; no pin button on rows), Action
+line, and Pinning, but for the SSH device rules.
+
+**Temporary restrictions**
+- No SSH device, no `ssh` tag, no `ssh-devices` key, no **SSH devices** group, and the status
+  line as in MON: SSH-P2.
+
+**Acceptance**
+- Headless GNOME Shell 49 and 51 with the fakes: no row has a pin button; this device's row
+  reads `<name> · this device` with the tag dim; a tailnet device's expanded details end with an
+  action line holding **Open htop** and **Pin to top bar**, and this device's holds **Open htop**
+  only; activating the pin action by pointer and by keyboard (<kbd>Down</kbd> to the line,
+  <kbd>Right</kbd>, <kbd>Enter</kbd>) pins the device, keeps the menu open and the row expanded,
+  switches the text to **Unpin from top bar**, and adds the chip; activating it again unpins;
+  with 5 pinned, a sixth device's action reads `Top bar full (5 pinned)` and is insensitive;
+  <kbd>P</kbd> on a focused offline row pins it; **Open htop** by pointer and by keyboard still
+  closes the menu and runs the fake terminal (MON2's scenarios pass unchanged but for the item
+  becoming a button). Screenshots of rows with tags and of the action line, unpinned, pinned,
+  and full; no `JS ERROR` or `JS WARNING`.
+- `make check` and `npm run lint` pass; CI is green.
+- README and `scripts/screenshots.sh` images updated where the menu changed.
+
+**Technical notes**
+- The rows' pin button (`_renderPinButton`, `hostswatch-pin-button` in `src/extension.js` and
+  the stylesheets) goes; `_togglePin` stays, called by the action and by <kbd>P</kbd>.
+- The Shell's menu focus moves from item to item and never into one (the reason MON used
+  <kbd>P</kbd>). The action line is one non-activatable item (`{activate: false, hover: false,
+  can_focus: false}`) holding two `St.Button`s with `can_focus: true`: check first, in the
+  headless shell, that <kbd>Down</kbd> from the last details item reaches the first button and
+  that <kbd>Left</kbd>/<kbd>Right</kbd> move between them (`St.Widget.navigate_focus`). If the
+  menu's key handling swallows them, handle <kbd>Left</kbd>/<kbd>Right</kbd> on the buttons
+  themselves.
+- Pressing a button must not reach the item or the device row: the pin action must not collapse
+  the row, and **Open htop** keeps MON2's close-then-spawn order.
+
+### SSH-P2: SSH devices
+
+**Scope**: SSH devices, The device list, Menu (status line, the `ssh` tag, an SSH device's row
+and chip), Pinning (the SSH device rules), Preferences, Security and privacy.
 
 **Acceptance**
 - `node --test`: SSH name checks (valid, uppercase lowercased, leading `-` or `.`, `user@host`,
@@ -126,12 +195,14 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
   device of the same name, a name equal to this device's, `tailscale` failing), the status line
   rule, and the removal of a pin with its device.
 - Headless GNOME Shell 49 and 51 with the fakes: with `tailscale` absent from `PATH` and two SSH
-  devices declared, no status line, both rows with `ssh` and values from `scripts/fake-collect`;
-  a tailnet device and an SSH device with the same name show one row; adding a name from the
-  preferences, through the entry, shows its row in the menu at once, and an invalid name and a
-  duplicate show their error; removing a pinned SSH device removes its chip; a failing SSH
-  device's row shows a grey dot and its error. Screenshots of the menu with SSH devices, a pinned
-  SSH device's chip, and the **SSH devices** group with an error; no `JS ERROR` or `JS WARNING`.
+  devices declared, no status line, both rows read `<name> · ssh` with values from
+  `scripts/fake-collect`; a tailnet device and an SSH device with the same name show one row;
+  adding a name from the preferences, through the entry, shows its row in the menu at once, and
+  an invalid name and a duplicate show their error; pinning an SSH device from its action line
+  adds its chip, and removing it in the preferences removes the chip; a failing SSH device's row
+  shows a grey dot and its error. Screenshots of the menu with SSH devices, a pinned SSH
+  device's chip, and the **SSH devices** group with an error; no `JS ERROR` or `JS WARNING`.
+- `make check` and `npm run lint` pass; CI is green.
 - A real run from one machine watching another through a `~/.ssh/config` alias that the tailnet
   does not list shows values that match `free -b` there; screenshots stay out of the repository.
 - README: SSH devices are described, and `scripts/screenshots.sh` regenerates the images that
