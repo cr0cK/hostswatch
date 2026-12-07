@@ -37,7 +37,8 @@ test('a ps that ignores SIGTERM is killed 1 second later: the section ends in ab
     const directory = fakePs('stubborn-ps', 'trap "" TERM; exec sleep 8');
     const start = Date.now();
     const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(directory), encoding: 'latin1'});
-    assert.ok(Date.now() - start < 6000);
+    const elapsed = Date.now() - start;
+    assert.ok(elapsed >= 2500 && elapsed < 5000, `${elapsed} ms`);
     assert.equal(parseSample(output).processes, null);
 });
 
@@ -45,7 +46,8 @@ test('a df that ignores SIGTERM is killed 1 second later: the section ends in ab
     const directory = fakePs('stubborn-df', 'trap "" TERM; exec sleep 9', 'df');
     const start = Date.now();
     const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(directory), encoding: 'latin1'});
-    assert.ok(Date.now() - start < 7000);
+    const elapsed = Date.now() - start;
+    assert.ok(elapsed >= 3500 && elapsed < 6000, `${elapsed} ms`);
     assert.ok(parseSample(output).memory);
 });
 
