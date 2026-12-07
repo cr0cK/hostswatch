@@ -3,6 +3,7 @@ code: MON
 status: done
 version: v0.1
 created: 2026-12-06
+amended: [v0.1]
 tracking: "#3"
 ---
 

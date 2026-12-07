@@ -15,12 +15,16 @@ new `src/*.js` and `src/*.svg` files on its own.
 | `src/extension.js` | Panel button, chips, menu, details; renders the sampler's state |
 | `src/prefs.js` | Adwaita preferences window; every change applies at once |
 | `src/sampler.js` | When each device is sampled, its last values and rates (pure; command, timers, clock injected) |
-| `src/runner.js` | `Gio.Subprocess` runner: argument arrays, a time limit that settles at once, kill on destroy |
+| `src/runner.js` | `Gio.Subprocess` runner: argument arrays, a time limit that settles at once, kill on destroy; `stream()` for the long-lived SSH streams |
+| `src/stream.js` | The other devices' streams: `STREAM_SCRIPT` in a loop over one SSH process, split into `@@end` blocks (pure) |
+| `src/local.js` | This device's sample read inside the Shell, from `/proc` and asynchronous `statfs`, with no process |
+| `src/inflight.js` | Calls that can block for good, kept to one at a time per key (pure) |
 | `src/parse.js` | The collection script and the parser of its output (pure) |
 | `src/metrics.js` | Memory and swap used, rates between two samples (pure) |
 | `src/levels.js` | The memory level from memory used and pressure (pure) |
 | `src/format.js` | Sizes, rates, percents, relative times (pure) |
 | `src/errors.js` | The error text table (pure) |
+| `src/views.js` | A chip's view as plain values, so a render touches an actor only when it changed (pure) |
 | `src/devices.js` | The device list from `tailscale status --json`, names, SSH targets, menu order, pins (pure) |
 | `src/stylesheet-dark.css`, `src/stylesheet-light.css` | Chip and menu colours; the Shell loads the one for its style, so each is complete |
 | `src/schemas/` | GSettings schema; settings live under `org.gnome.shell.extensions.hostswatch` |
@@ -119,8 +123,12 @@ devkit shows its own monitor, and the panel would land on an invisible one.
 
 ## Sampling
 
-- Every command is an argument array through `CommandRunner.start(argv, timeoutSeconds)`. The
-  only shell strings are the fixed `COLLECT_SCRIPT` and its SSH wrapper.
+- Every command is an argument array through `CommandRunner.start(argv, timeoutSeconds)` or
+  `CommandRunner.stream()`. The only shell strings are the fixed `COLLECT_SCRIPT`, its loop
+  `STREAM_SCRIPT`, and their SSH wrapper, whose one argument is the refresh interval.
+- In steady state sampling starts no process: this device is read by `src/local.js`, and each
+  other device's samples are the blocks of its stream, reopened after a failure, an interval or
+  name change, and killed when the device stops being sampled.
 - A sample's time limit settles its result at once and cancels its reads: a child the command
   left behind can hold the pipes open past the process's exit.
 - The sampler owns scheduling: one sample per device, four in all, the next one an interval after
