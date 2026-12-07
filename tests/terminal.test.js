@@ -37,7 +37,7 @@ function parse(text) {
 }
 
 /** The environment of a choice: `present` is the list of executable paths on the host. */
-const environment = (present, autoPath = '/a:/b') => ({
+const environment = (present, autoPath = ['/a', '/b']) => ({
     autoPath,
     isExecutable: path => present.includes(path),
     findProgram: name => present.find(path => path.endsWith(`/${name}`) || path === name) ?? null,
@@ -72,11 +72,11 @@ test('the automatic choice with none found has no argv and no error', () => {
 test('the search path is read in order, skipping empty entries, trailing slashes included', () => {
     const present = ['/a/ptyxis', '/b/ptyxis'];
     const isExecutable = path => present.includes(path);
-    assert.equal(findInPath('/a:/b', 'ptyxis', isExecutable), '/a/ptyxis');
-    assert.equal(findInPath('/c::/b/', 'ptyxis', isExecutable), '/b/ptyxis');
-    assert.equal(findInPath('', 'ptyxis', isExecutable), null);
+    assert.equal(findInPath(['/a', '/b'], 'ptyxis', isExecutable), '/a/ptyxis');
+    assert.equal(findInPath(['/c', '', '/b/'], 'ptyxis', isExecutable), '/b/ptyxis');
+    assert.equal(findInPath([], 'ptyxis', isExecutable), null);
     // A relative directory would resolve against the home directory the terminal runs in.
-    assert.equal(findInPath('terminals:./a', 'ptyxis', path => path.endsWith('/ptyxis')), null);
+    assert.equal(findInPath(['terminals', './a'], 'ptyxis', path => path.endsWith('/ptyxis')), null);
     assert.equal(findInPath(undefined, 'ptyxis', isExecutable), null);
 });
 

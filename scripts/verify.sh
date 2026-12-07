@@ -786,6 +786,9 @@ check "the menu is closed" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")"
 check "nothing was notified" test "$(notices)" = ""
 
 begin "Open htop: the keyboard does the same, for another device" 2
+# A Linux device whose name is not a valid SSH target: only the name rule keeps it unwatched.
+fake_status "d['Peer']['k6']['OS'] = 'linux'"
+ext_reload
 menu_open
 expand nDEV1
 wait_for "$HL_EXT._sampler.state('nDEV1').sample !== null" 20
@@ -823,11 +826,24 @@ wait_state "s.sample !== null"
 open_expanded local
 shell_eval "$HL_EXT._indicator.menu.close = () => {}; 'ok'" >/dev/null
 shell_eval "$OPEN.activate(); 'ok'" >/dev/null
-shell_eval "Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
+# The real close comes back: the shell closes the menu itself while it destroys it, which must not
+# open the terminal.
+shell_eval "delete $HL_EXT._indicator.menu.close; Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
 sleep 2
 check "no terminal ran" test "$(term_count)" = 0
 shell_eval "Main.extensionManager.enableExtension('$HL_UUID')" >/dev/null
 wait_for "Main.extensionManager.lookup('$HL_UUID')?.state === 1"
+
+begin "Open htop: a relative directory of the search path is made absolute" 2
+wait_state "s.sample !== null"
+shell_eval "GLib.setenv('HOSTSWATCH_TERMINAL_PATH', '$(python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$HOSTSWATCH_TERMINAL_PATH" "$(shell_eval "GLib.get_current_dir()")")', true); 'ok'" >/dev/null
+ext_reload
+open_expanded local
+check "the terminal is found through the relative entry" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "true|Open htop"
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_terminal 1
+check "and it is run by its absolute path" test "$(term_get 1 "r['exe']")" = "$HOSTSWATCH_TERMINAL_PATH/ptyxis"
+shell_eval "GLib.setenv('HOSTSWATCH_TERMINAL_PATH', '$HOSTSWATCH_TERMINAL_PATH', true); 'ok'" >/dev/null
 
 begin "Open htop: the item shows while the first sample runs, after a failed first sample, and with stale values" 2
 fake_set local.sleep 4

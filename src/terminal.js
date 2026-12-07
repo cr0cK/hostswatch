@@ -35,9 +35,9 @@ export function failedToOpen(elapsedMs) {
     return elapsedMs <= START_WATCH_MS;
 }
 
-/** The first executable named `name` in the absolute directories of `searchPath`, or null. */
-export function findInPath(searchPath, name, isExecutable) {
-    for (const directory of (searchPath ?? '').split(':')) {
+/** The first executable named `name` in the absolute `directories`, or null. */
+export function findInPath(directories, name, isExecutable) {
+    for (const directory of directories ?? []) {
         // An empty or relative entry would mean the current directory, which is not the one the
         // terminal runs in: only absolute directories are searched, so the path found is absolute.
         if (!directory.startsWith('/'))
@@ -65,7 +65,8 @@ export function automaticTerminal({autoPath, isExecutable}) {
  * which has its own text). `argv` is what comes before the program.
  *
  * - `command`: the Terminal command setting; empty means automatic.
- * - `autoPath`: the search path of the automatic choice; `isExecutable(path)` tests a file.
+ * - `autoPath`: the directories of the automatic choice's search path; `isExecutable(path)` tests
+ *   a file.
  * - `findProgram(name)`: the absolute path of the program of a command that is set, or null.
  * - `parse(text)`: splits a shell command line into words, and throws when it cannot.
  */

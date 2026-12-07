@@ -3,9 +3,10 @@
 
 Linked under the names of the terminals (`ptyxis`, `kgx`, ...) in the directory that
 HOSTSWATCH_TERMINAL_PATH names, it appends one JSON line to $HOSTSWATCH_FAKE_DIR/terminal.log:
-{"name", "argv", "cwd", "menuOpen", "activation"}, where `menuOpen` is the top bar menu's state
-when the fake runs (read through the shell's Eval) and `activation` tells whether the environment
-carries the activation token or the startup ID of a Shell launch. It never opens a window.
+{"name", "exe", "argv", "cwd", "menuOpen", "activation"}: `exe` is the path it was run by,
+`menuOpen` the top bar menu's state when the fake runs (read through the shell's Eval), and
+`activation` whether the environment carries the activation token or the startup ID of a Shell
+launch. It never opens a window.
 
 Control files in $HOSTSWATCH_FAKE_DIR, all optional:
   terminal.exit   the exit code (0 by default)
@@ -49,6 +50,7 @@ def menu_open():
 def main():
     record = {
         'name': os.path.basename(sys.argv[0]),
+        'exe': sys.argv[0],
         'argv': sys.argv[1:],
         'cwd': os.getcwd(),
         'menuOpen': menu_open(),
