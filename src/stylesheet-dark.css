@@ -117,7 +117,8 @@
   spacing: 8px;
   padding: 1px 0;
 }
-.hostswatch-disks {
+.hostswatch-disks,
+.hostswatch-processes {
   padding: 1px 0;
 }
 .hostswatch-caption {

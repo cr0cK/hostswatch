@@ -24,7 +24,7 @@ import {COLLECT_SCRIPT, parseSample, STREAM_SCRIPT} from './parse.js';
 import {CommandRunner} from './runner.js';
 import {Sampler} from './sampler.js';
 import {Streams} from './stream.js';
-import {chipView, sameView, STALE_OPACITY} from './views.js';
+import {chipView, processRows, sameView, STALE_OPACITY} from './views.js';
 
 // Pixels kept free between the chips and the clock, and between two chips.
 const CHIP_MARGIN = 12;
@@ -42,9 +42,14 @@ const LIST_HEIGHT = 480;
 const DIM_OPACITY = 170;
 const LEVEL_CLASSES = ['normal', 'warning', 'critical'].map(level => `hostswatch-level-${level}`);
 
-/** A sample from the script's output, or the error of output that is not one. */
-function toSample(text, name, remote) {
+/**
+ * A sample from the script's output, or the error of output that is not one. `skipped` marks a
+ * sample of this device that read no process, since the menu was closed when it started.
+ */
+function toSample(text, name, remote, skipped = false) {
     const sample = parseSample(text);
+    if (sample && skipped)
+        sample.processesSkipped = true;
     return sample ? {sample} : {error: sampleError({exitCode: 0}, name, remote)};
 }
 
@@ -185,6 +190,13 @@ class Details {
         this.memory = this._line('Memory');
         this.swap = this._line('Swap');
         this.pressure = this._line('Pressure');
+        // A grid like the disks', so the PIDs and sizes line up whatever the names.
+        this.processes = new St.Widget({
+            style_class: 'hostswatch-processes', x_expand: true,
+            layout_manager: new Clutter.GridLayout({column_spacing: 8}),
+        });
+        this.values.add_child(this.processes);
+        this.processLines = [];
         this.cpu = this._line('CPU');
         // A grid, so the gauges and sizes of the disk lines line up whatever the mount names.
         this.disks = new St.Widget({
@@ -210,6 +222,45 @@ class Details {
         line.add_child(line.text);
         parent.add_child(line);
         return line;
+    }
+
+    /**
+     * One line per process, or one line holding a message (a string), rebuilt only when their
+     * number changes. A name is a label's text, never markup.
+     */
+    setProcesses(rows) {
+        const count = typeof rows === 'string' ? 1 : rows.length;
+        if (count !== this.processLines.length) {
+            this.processes.destroy_all_children();
+            this.processLines = [];
+            const grid = this.processes.layout_manager;
+            for (let i = 0; i < count; i++) {
+                const line = {
+                    caption: new St.Label({text: i === 0 ? 'Processes' : '', style_class: 'hostswatch-caption'}),
+                    name: new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER}),
+                    pid: new St.Label({
+                        opacity: DIM_OPACITY, style_class: 'hostswatch-size',
+                        x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.CENTER,
+                    }),
+                    size: new St.Label({
+                        style_class: 'hostswatch-size',
+                        x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.CENTER,
+                    }),
+                };
+                [line.caption, line.name, line.pid, line.size]
+                    .forEach((actor, column) => grid.attach(actor, column, i, 1, 1));
+                this.processLines.push(line);
+            }
+        }
+        const list = typeof rows === 'string' ? [{name: rows, pid: '', size: ''}] : rows;
+        list.forEach(({name, pid, size}, i) => {
+            const line = this.processLines[i];
+            if (line.name.text !== name)
+                line.name.text = name;
+            if (line.pid.text !== pid)
+                line.pid.text = pid;
+            setBoldNumbers(line.size, size);
+        });
     }
 
     /** One line per filesystem, rebuilt only when the mount points change. */
@@ -448,9 +499,12 @@ export default class HostswatchExtension extends Extension {
             return this._collectRemote(device);
         const name = device?.name ?? id;
         if (!this._localCommand) {
-            const handle = this._local.start(this._runner.timeLimit(SAMPLE_TIMEOUT_SECONDS));
+            // This device's processes are read only when the details can show them: it is decided
+            // when the sample starts.
+            const processes = this._menuOpen;
+            const handle = this._local.start(this._runner.timeLimit(SAMPLE_TIMEOUT_SECONDS), processes);
             const result = handle.result.then(reply => (reply.timedOut
-                ? {error: sampleError(reply, name)} : toSample(reply.text, name, false)));
+                ? {error: sampleError(reply, name)} : toSample(reply.text, name, false, !processes)));
             return {result, kill: handle.kill};
         }
         const handle = this._runner.start([this._localCommand, '-c', COLLECT_SCRIPT], SAMPLE_TIMEOUT_SECONDS);
@@ -865,6 +919,7 @@ export default class HostswatchExtension extends Extension {
             setBoldNumbers(details.pressure.text, sample.pressure
                 ? `${formatPressure(sample.pressure.some)} some · ${formatPressure(sample.pressure.full)} full`
                 : 'n/a');
+            details.setProcesses(processRows(sample));
             setBoldNumbers(details.cpu.text, this._cpuText(sample, state.rates));
             details.setDisks(sample.filesystems);
             setBoldNumbers(details.io.text, sample.disks

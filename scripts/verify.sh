@@ -307,6 +307,44 @@ check "no collection process was started" test "$spawned$(fake_count local)" = "
 shell_eval "GLib.setenv('HOSTSWATCH_LOCAL_COMMAND', '$HOSTSWATCH_LOCAL_COMMAND', true); 'ok'" >/dev/null
 ext_reload
 
+begin "This device: its processes are read from /proc, only for a sample started with the menu open" 60
+shell_eval "GLib.unsetenv('HOSTSWATCH_LOCAL_COMMAND'); 'ok'" >/dev/null
+ext_reload
+calls=$(fake_count local)
+wait_state "s.sample !== null" 20
+# Like the checks above, these print no value: the names are the test host's real ones, so no
+# screenshot is taken either.
+check "a sample started while the menu was closed read no process" test "$(shell_eval "(s => s.sample.processesSkipped === true
+    && s.sample.processes === null)($LOCAL)")" = true
+menu_open
+shell_eval "$HL_EXT._expanded = 'local'; $HL_EXT._render(); 'ok'" >/dev/null
+check "its Processes line reads … until a sample started with the menu open ends" test "$(shell_eval "(l =>
+    l.length === 1 && l[0].name.text === '…')($DETAILS.processLines)")" = true
+gsettings set "$HL_SCHEMA" refresh-interval 2
+sleep 2.5
+menu_close
+menu_open
+wait_state "s.sample !== null && s.sample.processesSkipped !== true" 20
+sleep 0.5
+check "a sample started with the menu open read 3 processes, the largest first" test "$(shell_eval "(p => p.length === 3
+    && p.every(x => x.rss > 0 && x.pid > 0 && x.name.length > 0)
+    && p[0].rss >= p[1].rss && p[1].rss >= p[2].rss)($LOCAL.sample.processes)")" = true
+check "its details list the 3 processes, sizes in decreasing order" test "$(shell_eval "(l => l.length === 3
+    && l.every(x => x.name.text.length > 0 && /^[0-9]+$/.test(x.pid.text) && /%$/.test(x.size.text)))($DETAILS.processLines)
+    && $LOCAL.sample.processes.map(x => x.pid).join() === $DETAILS.processLines.map(x => x.pid.text).join()")" = true
+spawned=0
+for _ in 1 2 3 4 5 6; do
+    # The other devices answer over the fake ssh, whose command holds the script: only a `sh -c`
+    # of the script itself would be this device's.
+    pgrep -P "$HL_SHELL_PID" -f '^[^ ]*(sh|fake-collect) -c export LC_ALL=C' >/dev/null && spawned=1
+    pgrep -P "$HL_SHELL_PID" -x ps >/dev/null && spawned=1
+    sleep 0.5
+done
+check "no collection process was started for this device, the menu open or not" test "$spawned$(fake_count local)" = "0$calls"
+menu_close
+shell_eval "GLib.setenv('HOSTSWATCH_LOCAL_COMMAND', '$HOSTSWATCH_LOCAL_COMMAND', true); 'ok'" >/dev/null
+ext_reload
+
 # --- Preferences ------------------------------------------------------------------------------
 begin "Preferences: the window opens from the menu and shows every group"
 PREFS="global.display.list_all_windows().find(w => w.get_wm_class() === 'org.gnome.Shell.Extensions')"
@@ -580,6 +618,99 @@ wait_for "$STATE('nDEV2').sample !== null" 20
 gsettings set "$HL_SCHEMA" pinned-devices "@a(ss) []"
 sleep 1
 check "a device no longer sampled has its ssh process killed" test "$(nas_children)" = 0
+
+# --- Top processes (MON2-P1) --------------------------------------------------------------------
+LINES="$ENTRY('local').details.processLines"
+# The text of a column of the Processes lines, comma separated.
+proc_col() {
+    shell_eval "$LINES.map(l => l.$1.text).join('|')"
+}
+# The bold parts of a label, as the details check above reads them.
+BOLD_JS="const Pango = imports.gi.Pango;
+    const bold = l => (l.clutter_text.get_layout().get_attributes()?.get_attributes() ?? [])
+        .filter(a => a.as_int()?.value === Pango.Weight.BOLD)
+        .map(a => new TextDecoder().decode(new TextEncoder().encode(l.text).slice(a.start_index, a.end_index)))
+        .join(',');"
+
+begin "Processes: this device's details list its top 3 in the script's order, numbers in bold" 2
+wait_state "s.sample !== null"
+menu_open
+expand local
+check "the names, in the order of the section" test "$(proc_col name)" = "firefox|Web Content|gnome-shell"
+check "the PIDs" test "$(proc_col pid)" = "4021|4388|1873"
+check "the sizes and the percents of MemTotal" test "$(proc_col size)" = "4.2 GiB · 13%|2.3 GiB · 7%|892 MiB · 3%"
+check "the caption sits on the first line" test "$(shell_eval "$LINES.map(l => l.caption.text).join('|')")" = "Processes||"
+check "the sizes share their right edge, the PIDs theirs, each label as wide as its text" test "$(shell_eval "(() => {
+    const right = a => Math.round(a.get_transformed_position()[0] + a.get_transformed_size()[0]);
+    const lines = $LINES;
+    return lines.length === 3 && new Set(lines.map(l => right(l.size))).size === 1
+        && new Set(lines.map(l => right(l.pid))).size === 1
+        && lines.every(l => Math.round(l.size.width) === Math.round(l.size.get_preferred_width(-1)[1]));
+})()")" = true
+check "only the numbers of the sizes are bold, not the names or the PIDs" test "$(shell_eval "(() => {
+    $BOLD_JS
+    return [...$LINES.map(l => bold(l.size)), $LINES.map(l => bold(l.name) + bold(l.pid)).join('')].join('|');
+})()")" = "4.2,13%|2.3,7%|892,3%|"
+check "the PIDs are dimmed" test "$(shell_eval "$LINES.every(l => l.pid.opacity === 170)")" = true
+pointer_park
+menu_shot "$SHOTS/menu-processes.png"
+menu_close
+
+begin "Processes: a name is plain text, never markup, and one past 24 characters is ellipsized" 2
+fake_values local '{"processes": ["900 12 <b>x</b>", "800 13 a&amp;b", "700 14 abcdefghijklmnopqrstuvwxyz"]}'
+ext_reload
+wait_state "s.sample !== null"
+menu_open
+expand local
+check "the markup of a name reads as written" test "$(proc_col name)" = "<b>x</b>|a&amp;b|abcdefghijklmnopqrstuvw…"
+check "no name is read as markup, and none is bold" test "$(shell_eval "(() => {
+    $BOLD_JS
+    return $LINES.every(l => !l.name.clutter_text.use_markup && bold(l.name) === '');
+})()")" = true
+menu_close
+
+begin "Processes: a line that does not read makes this device's Processes n/a, and its sample does not fail" 2
+fake_values local '{"processes": ["500 1 first", "12.3m 10 x", "100 11 y"]}'
+ext_reload
+wait_state "s.sample !== null"
+menu_open
+expand local
+check "the line reads Processes n/a" test "$(proc_col name)" = "n/a"
+check "the sample did not fail" test "$(shell_eval "$LOCAL.error === null && $LOCAL.sample.processes === null")" = true
+check "the other lines still show" test "$(shell_eval "$DETAILS.memory.text.text.length > 0")" = true
+menu_close
+
+begin "Processes: stale values keep their processes, at 60% opacity" 2
+wait_state "s.sample !== null"
+fake_set local.fail "1 oops"
+wait_state "s.stale"
+menu_open
+expand local
+check "the details are at 60% opacity with their 3 processes" test "$(shell_eval "$DETAILS.values.opacity === 153
+    && $DETAILS.processes.visible && $LINES.length === 3")" = true
+menu_close
+
+begin "Processes: a remote device lists its top 3 too, and reads n/a on a BusyBox line" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas')]"
+fake_values nas '{"memTotalGiB": 16}'
+ext_reload
+wait_for "$STATE('nDEV2').sample !== null" 20
+menu_open
+expand nDEV2
+NLINES="$ENTRY('nDEV2').details.processLines"
+check "its names, PIDs, and sizes (over its own 16 GiB)" test "$(shell_eval "$NLINES.map(l => [l.name.text, l.pid.text, l.size.text].join(' ')).join('|')")" = \
+    "firefox 4021 4.2 GiB · 26%|Web Content 4388 2.3 GiB · 14%|gnome-shell 1873 892 MiB · 5%"
+check "its sizes share their right edge" test "$(shell_eval "new Set($NLINES.map(l =>
+    Math.round(l.size.get_transformed_position()[0] + l.size.get_transformed_size()[0]))).size === 1")" = true
+menu_close
+fake_values nas '{"processes": ["12.3m 1 x"]}'
+ext_reload
+wait_for "$STATE('nDEV2').sample !== null" 20
+menu_open
+expand nDEV2
+check "a 12.3m line reads Processes n/a" test "$(shell_eval "$NLINES.map(l => l.name.text).join('|')")" = "n/a"
+check "and its sample did not fail" test "$(shell_eval "$STATE('nDEV2').error === null")" = true
+menu_close
 
 begin "Preferences: the pinned devices group lists the pins and unpins"
 gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nDEV2', 'nas')]"
