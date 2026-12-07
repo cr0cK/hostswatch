@@ -7,6 +7,8 @@ const CHUNK_BYTES = 65536;
 // last line.
 const STDERR_KEEP = 4096;
 
+const MAX_PENDING_BYTES = 64 * 1024;
+
 /** Concatenates two byte arrays. */
 function concat(a, b) {
     const all = new Uint8Array(a.length + b.length);
@@ -26,14 +28,24 @@ function lineDecoder() {
     return bytes => {
         const all = concat(pending, bytes);
         const end = all.lastIndexOf(10) + 1;
-        pending = all.slice(end);
+        // A line longer than any of the script's is dropped, so its bytes are not copied forever.
+        pending = all.length - end > MAX_PENDING_BYTES ? new Uint8Array(0) : all.slice(end);
         return decoder.decode(all.subarray(0, end));
     };
 }
 
+/** Closes a pipe that has no read pending, so its descriptor does not wait for the GC. */
+function closePipe(pipe) {
+    try {
+        pipe.close(null);
+    } catch {
+        // Already closed.
+    }
+}
+
 /**
  * Reads a pipe chunk by chunk until its end, without blocking: onChunk(bytes) for each chunk,
- * then onEnd(), unless the read is cancelled.
+ * then onEnd(), unless the read is cancelled. The pipe is closed once its reads are over.
  */
 function readChunks(pipe, cancellable, onChunk, onEnd) {
     pipe.read_bytes_async(CHUNK_BYTES, GLib.PRIORITY_DEFAULT, cancellable, (_pipe, asyncResult) => {
@@ -41,11 +53,13 @@ function readChunks(pipe, cancellable, onChunk, onEnd) {
         try {
             bytes = pipe.read_bytes_finish(asyncResult);
         } catch (error) {
+            closePipe(pipe);
             if (!error.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
                 onEnd();
             return;
         }
         if (bytes.get_size() === 0) {
+            closePipe(pipe);
             onEnd();
             return;
         }

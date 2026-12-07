@@ -51,6 +51,16 @@ function harness() {
     return h;
 }
 
+test('the splitter drops output that never ends a block, so it stays bounded', () => {
+    const splitter = new BlockSplitter();
+    for (let i = 0; i < 10000; i++)
+        assert.deepEqual(splitter.push('log line\n'), []);
+    assert.ok(splitter._lines.length <= 4096);
+    splitter.push('x'.repeat(100 * 1024));
+    assert.equal(splitter._partial, '');
+    assert.deepEqual(splitter.push('\n@@meminfo\nMemTotal: 1 kB\n@@end\n').map(b => b.endsWith('@@end\n')), [true]);
+});
+
 test('one process serves sample after sample', async () => {
     const h = harness();
     const first = h.next();

@@ -481,8 +481,13 @@ export default class HostswatchExtension extends Extension {
             this._runner.timeLimit(SAMPLE_TIMEOUT_SECONDS) * 1000, 2 * interval * 1000,
             (onText, onEnd) => this._runner.stream(argv, onText, onEnd));
         const result = handle.result.then(reply => {
-            if (reply.text !== undefined)
-                return toSample(reply.text, device.name, true);
+            if (reply.text !== undefined) {
+                const sample = toSample(reply.text, device.name, true);
+                // A failed sample closes its stream, so the retry opens a new one (MON, Sampling).
+                if (sample.error)
+                    this._streams.close(device.id);
+                return sample;
+            }
             const failure = reply.timedOut ? reply : reply.end;
             // A dead shared connection (after a suspend, a network change) would fail the retry too.
             if (this._controlOptions.length && (failure.timedOut || failure.exitCode === 255))

@@ -236,7 +236,9 @@ export function dfSection(filesystems) {
             const sizeK = Math.floor(size / 1024);
             const usedK = Math.floor(used / 1024);
             const percent = Math.ceil(usedK * 100 / Math.max(1, sizeK));
-            return `${device} ${type} ${sizeK} ${usedK} ${Math.max(0, sizeK - usedK)} ${percent}% ${mount}`;
+            // A newline in a name would cut the row: df shows it as `?`, and so does this.
+            const [shownDevice, shownMount] = [device, mount].map(text => text.replace(/\n/g, '?'));
+            return `${shownDevice} ${type} ${sizeK} ${usedK} ${Math.max(0, sizeK - usedK)} ${percent}% ${shownMount}`;
         });
     return [DF_HEADER, ...rows].join('\n');
 }

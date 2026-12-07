@@ -2,6 +2,12 @@
 // over one SSH connection, and each block of its output, up to its `@@end` line, is one sample.
 // Pure: the process and the timers are injected, so node --test covers it.
 
+// Bounds on what a stream keeps while it waits for an `@@end` line: a sample is about a hundred
+// short lines, so output past these (a forced command that prints forever) is dropped, and the
+// sample waiting on it times out, instead of growing in the Shell's memory.
+const MAX_BLOCK_LINES = 4096;
+const MAX_LINE_CHARS = 64 * 1024;
+
 /** Splits a stream's output, chunk by chunk, into blocks that each end with an `@@end` line. */
 export class BlockSplitter {
     constructor() {
@@ -14,7 +20,11 @@ export class BlockSplitter {
         const blocks = [];
         const lines = (this._partial + chunk).split('\n');
         this._partial = lines.pop();
+        if (this._partial.length > MAX_LINE_CHARS)
+            this._partial = '';
         for (const line of lines) {
+            if (this._lines.length >= MAX_BLOCK_LINES)
+                this._lines = [];
             this._lines.push(line);
             if (line.startsWith('@@') && line.slice(2).trim() === 'end') {
                 blocks.push(`${this._lines.join('\n')}\n`);

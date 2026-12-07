@@ -168,3 +168,9 @@ test('the df section of the local filesystems parses like df output', () => {
     assert.equal(parseSample(sampleText([['meminfo', 'MemTotal: 1 kB\nMemAvailable: 1 kB'], ['df', dfSection([])]]))
         .filesystems, null);
 });
+
+test('a newline in a mount name shows as ? and keeps the rest of the name, as df does', () => {
+    const text = dfSection([{device: '/dev/sdb1', type: 'ext4', mount: '/mnt/Media\nArchive', size: 2048, used: 1024}]);
+    const sample = parseSample(sampleText([['meminfo', 'MemTotal: 1 kB\nMemAvailable: 1 kB\n'], ['df', text]]));
+    assert.deepEqual(sample.filesystems, [{mount: '/mnt/Media?Archive', size: 2048, used: 1024}]);
+});
