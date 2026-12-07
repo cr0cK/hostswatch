@@ -102,7 +102,11 @@ const VALID = '  300     3 gamma\n  200     2 beta\n  100     1 alpha';
 function sectionFor(lines) {
     const directory = fakePs(`lines-${scratch.length}-${Math.random().toString(36).slice(2)}`, `cat <<'EOT'\n${lines}\nEOT`);
     const output = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(directory), encoding: 'latin1'});
-    return parseSample(output).processes;
+    const processes = parseSample(output).processes;
+    // n/a is an empty section, not malformed output the parser rejects.
+    if (processes === null)
+        assert.ok(output.endsWith('@@ps\n@@end\n'), output);
+    return processes;
 }
 
 test('a ps line that does not read, even one the cut would drop, makes the section n/a', {skip: !linux}, () => {
@@ -125,7 +129,8 @@ test('a grep that is missing or fails makes the section n/a', {skip: !linux}, ()
     const failing = fakePs('grep-fails', 'cat <<\'EOT\'\n  300     3 gamma\nEOT');
     writeFileSync(join(failing, 'grep'), '#!/bin/sh\nexit 2\n');
     chmodSync(join(failing, 'grep'), 0o755);
-    assert.equal(parseSample(execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(failing), encoding: 'latin1'})).processes, null);
+    const failed = execFileSync('sh', ['-c', COLLECT_SCRIPT], {env: env(failing), encoding: 'latin1'});
+    assert.ok(failed.endsWith('@@ps\n@@end\n'), failed);
 
     const bare = fakePs('grep-missing', 'cat <<\'EOT\'\n  300     3 gamma\nEOT');
     for (const tool of ['cat', 'df', 'timeout', 'sort', 'head', 'tr', 'sh']) {
@@ -133,5 +138,5 @@ test('a grep that is missing or fails makes the section n/a', {skip: !linux}, ()
         execFileSync('ln', ['-sf', path, join(bare, tool)]);
     }
     const output = execFileSync('/bin/sh', ['-c', COLLECT_SCRIPT], {env: {...process.env, PATH: bare}, encoding: 'latin1', stdio: ['ignore', 'pipe', 'ignore']});
-    assert.equal(parseSample(output).processes, null);
+    assert.ok(output.endsWith('@@ps\n@@end\n'), output);
 });
