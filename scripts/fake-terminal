@@ -39,6 +39,10 @@ def menu_open():
             capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return None
+    # Only a reply that says it succeeded and holds `true` tells the menu is open; an Eval that failed
+    # tells nothing.
+    if not reply.startswith('(true,'):
+        return None
     return 'true' in reply.split(',', 1)[-1]
 
 

@@ -75,6 +75,8 @@ test('the search path is read in order, skipping empty entries, trailing slashes
     assert.equal(findInPath('/a:/b', 'ptyxis', isExecutable), '/a/ptyxis');
     assert.equal(findInPath('/c::/b/', 'ptyxis', isExecutable), '/b/ptyxis');
     assert.equal(findInPath('', 'ptyxis', isExecutable), null);
+    // A relative directory would resolve against the home directory the terminal runs in.
+    assert.equal(findInPath('terminals:./a', 'ptyxis', path => path.endsWith('/ptyxis')), null);
     assert.equal(findInPath(undefined, 'ptyxis', isExecutable), null);
 });
 

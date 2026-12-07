@@ -35,11 +35,12 @@ export function failedToOpen(elapsedMs) {
     return elapsedMs <= START_WATCH_MS;
 }
 
-/** The first executable named `name` in the directories of `searchPath`, or null. */
+/** The first executable named `name` in the absolute directories of `searchPath`, or null. */
 export function findInPath(searchPath, name, isExecutable) {
     for (const directory of (searchPath ?? '').split(':')) {
-        // An empty entry would mean the current directory: never searched.
-        if (!directory)
+        // An empty or relative entry would mean the current directory, which is not the one the
+        // terminal runs in: only absolute directories are searched, so the path found is absolute.
+        if (!directory.startsWith('/'))
             continue;
         const path = `${directory.replace(/\/+$/, '')}/${name}`;
         if (isExecutable(path))

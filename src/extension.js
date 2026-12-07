@@ -325,9 +325,9 @@ export default class HostswatchExtension extends Extension {
         // that with a command run as `sh -c <script>` would be: the headless runs answer from a
         // fake that way.
         this._localCommand = GLib.getenv('HOSTSWATCH_LOCAL_COMMAND') || null;
-        // Each terminal this extension spawns is watched under the token of its own enable: a
-        // disable never kills it, and its exit after a disable notifies nothing.
-        this._terminalToken = {};
+        // The watches of the terminals this extension spawns: a disable cancels them, which never
+        // kills a terminal, and an exit after a disable notifies nothing.
+        this._terminalWatches = new Gio.Cancellable();
         this._terminalEnvironment = terminalEnvironment();
         this._terminal = this._chooseTerminal();
         this._ssh = CommandRunner.find('ssh');
@@ -365,7 +365,8 @@ export default class HostswatchExtension extends Extension {
     }
 
     disable() {
-        this._terminalToken = null;
+        this._terminalWatches?.cancel();
+        this._terminalWatches = null;
         for (const [object, id] of this._panelSignals ?? [])
             object.disconnect(id);
         this._panelSignals = null;
@@ -728,6 +729,7 @@ export default class HostswatchExtension extends Extension {
         const open = new KeepOpenMenuItem({style_class: 'hostswatch-open'});
         open.label = new St.Label({y_align: Clutter.ActorAlign.CENTER});
         open.add_child(open.label);
+        open.label_actor = open.label;
         open.onActivate(() => this._openHtop(open.device));
         this._list.addMenuItem(row);
         this._list.addMenuItem(details.item);
@@ -981,15 +983,17 @@ export default class HostswatchExtension extends Extension {
      * window opens. The list's section is not linked to the menu, so this closes it itself.
      */
     _openHtop(device) {
-        if (!this._terminal.argv || !device)
+        // The item of a device without details is hidden, but never trust that: no name that is not
+        // a valid SSH target reaches ssh.
+        if (!this._terminal.argv || !device?.watchable)
             return;
         const argv = [...this._terminal.argv, ...programArgv(device)];
         // The time of the activation gives the terminal's window the focus.
         const timestamp = global.get_current_time();
-        const token = this._terminalToken;
+        const watches = this._terminalWatches;
         const menu = this._indicator.menu;
         if (!menu.isOpen) {
-            this._spawnTerminal(argv, timestamp, token);
+            this._spawnTerminal(argv, timestamp, watches);
             return;
         }
         const id = menu.connect('open-state-changed', (_menu, open) => {
@@ -997,8 +1001,8 @@ export default class HostswatchExtension extends Extension {
                 return;
             menu.disconnect(id);
             // A disable before the menu closed opens nothing.
-            if (this._terminalToken === token)
-                this._spawnTerminal(argv, timestamp, token);
+            if (!watches.is_cancelled())
+                this._spawnTerminal(argv, timestamp, watches);
         });
         menu.close();
     }
@@ -1010,7 +1014,7 @@ export default class HostswatchExtension extends Extension {
      * of its start (a launcher that found no terminal), is notified; a later exit is the window
      * closing.
      */
-    _spawnTerminal(argv, timestamp, token) {
+    _spawnTerminal(argv, timestamp, watches) {
         const title = 'Hostswatch: could not open a terminal';
         let terminal;
         const context = global.create_app_launch_context(timestamp, -1);
@@ -1034,12 +1038,14 @@ export default class HostswatchExtension extends Extension {
             return;
         }
         const started = GLib.get_monotonic_time();
-        terminal.wait_check_async(null, (_terminal, result) => {
+        terminal.wait_check_async(watches, (_terminal, result) => {
             try {
                 terminal.wait_check_finish(result);
             } catch (error) {
-                const elapsed = (GLib.get_monotonic_time() - started) / 1000;
-                if (this._terminalToken === token && failedToOpen(elapsed))
+                // Cancelled by a disable: the terminal keeps running, unwatched.
+                if (watches.is_cancelled())
+                    return;
+                if (failedToOpen((GLib.get_monotonic_time() - started) / 1000))
                     Main.notifyError(title, error.message);
             }
         });

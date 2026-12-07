@@ -790,13 +790,18 @@ expand nDEV1
 wait_for "$HL_EXT._sampler.state('nDEV1').sample !== null" 20
 shell_eval "$ENTRY('nDEV1').open.grab_key_focus(); 'ok'" >/dev/null
 sleep 0.3
-check "the item holds the key focus" test "$(shell_eval "$ENTRY('nDEV1').open.has_key_focus()")" = true
+check "the item can take the key focus, and holds it" test "$(shell_eval "$ENTRY('nDEV1').open.can_focus && $ENTRY('nDEV1').open.has_key_focus()")" = true
 key_press Return
 wait_terminal 1
 check "the fake terminal ran with the ssh program for the device" \
     test "$(term_argv 1)" = "$(json_args --new-window -- "${REMOTE_PROGRAM[@]}")"
 check "the menu was closed when it ran" test "$(term_get 1 "r['menuOpen']")" = False
 check "the menu is closed" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = false
+# A device that cannot be watched has no item; even if one were activated, no name that is not a
+# valid SSH target reaches ssh.
+shell_eval "$ENTRY('nDEV6').open.activate(); 'ok'" >/dev/null
+sleep 1
+check "the hidden item of a device with no SSH name runs nothing" test "$(term_count)" = 1
 
 begin "Open htop: the terminal is spawned only once the menu has closed" 2
 wait_state "s.sample !== null"
@@ -964,9 +969,9 @@ prefs_shot() {
     gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Screenshot \
         --method org.gnome.Shell.Screenshot.ScreenshotWindow true false false "$1" >/dev/null
 }
-# The number of pixels that differ between two screenshots, from the top of the page down to $3.
+# The number of pixels that differ between two screenshots in the area $3 (WxH+X+Y).
 diff_pixels() {
-    magick "$1" "$2" -alpha off -crop "1280x${3}+0+0" +repage -compose difference -composite -threshold 0 -colorspace Gray \
+    magick "$1" "$2" -alpha off -crop "$3" +repage -compose difference -composite -threshold 0 -colorspace Gray \
         -format '%[fx:round(mean*w*h)]' info:
 }
 # The number of pixels of a screenshot in the colour of an invalid entry.
@@ -995,9 +1000,13 @@ rechoose
 prefs_shot "$SHOTS/prefs-terminal-kgx.png"
 # The Terminal group starts at about 650 px from the top of the maximized window.
 check "the page above the Terminal group does not change with the terminal found" \
-    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" 640)" = 0
+    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" 1280x640+0+0)" = 0
 check "the placeholder and the line under it follow the terminal found (kgx, not ptyxis)" \
-    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" 1168)" -gt 100
+    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" 1280x1168+0+0)" -gt 100
+# The line under the field, where the command run, or the reason it is no terminal, is written.
+SUBTITLE=290x60+366+668
+check "the line under the field names the terminal found" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" $SUBTITLE)" -gt 100
 gsettings set "$HL_SCHEMA" terminal-command "kitty --title 'x"
 sleep 1
 prefs_shot "$SHOTS/prefs-terminal-bad.png"
@@ -1006,11 +1015,15 @@ gsettings set "$HL_SCHEMA" terminal-command "alacritty -e"
 sleep 1
 prefs_shot "$SHOTS/prefs-terminal-set.png"
 check "a command that splits is valid again" test "$(red_pixels "$SHOTS/prefs-terminal-set.png")" = 0
+check "and the line under the field changes from the error to the command run" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-bad.png" "$SHOTS/prefs-terminal-set.png" $SUBTITLE)" -gt 100
 terminals_set
 rechoose
 prefs_shot "$SHOTS/prefs-terminal-none.png"
 check "with no terminal found the placeholder and the line change" \
-    test "$(diff_pixels "$SHOTS/prefs-terminal-kgx.png" "$SHOTS/prefs-terminal-none.png" 1168)" -gt 100
+    test "$(diff_pixels "$SHOTS/prefs-terminal-kgx.png" "$SHOTS/prefs-terminal-none.png" 1280x1168+0+0)" -gt 100
+check "the line under the field says that none was found" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-kgx.png" "$SHOTS/prefs-terminal-none.png" $SUBTITLE)" -gt 100
 shell_eval "$PREFS.delete(global.get_current_time()); 'ok'" >/dev/null
 sleep 1
 
