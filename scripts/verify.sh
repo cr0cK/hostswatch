@@ -837,6 +837,7 @@ wait_for "Main.extensionManager.lookup('$HL_UUID')?.state === 1"
 begin "Open htop: a relative directory of the search path is made absolute" 2
 wait_state "s.sample !== null"
 shell_eval "GLib.setenv('HOSTSWATCH_TERMINAL_PATH', '$(python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$HOSTSWATCH_TERMINAL_PATH" "$(shell_eval "GLib.get_current_dir()")")', true); 'ok'" >/dev/null
+check "the search path is relative now" test "$(shell_eval "GLib.getenv('HOSTSWATCH_TERMINAL_PATH')[0] !== '/'")" = true
 ext_reload
 open_expanded local
 check "the terminal is found through the relative entry" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "true|Open htop"
