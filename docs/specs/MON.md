@@ -3,6 +3,7 @@ code: MON
 status: done
 version: v0.1
 created: 2026-12-06
+amended: [v0.1]
 tracking: "#3"
 ---
 
@@ -66,23 +67,33 @@ and the preferences window; open it in a browser. Where it and the rules disagre
 
 ## Sampling
 
-- A **sample** is one run of the collection script (see Technical notes of MON-P1) on a device:
-  locally as `sh -c <script>` for this device, and as
-  `ssh <options> <name> 'exec sh -c '"'"'<script>'"'"''` for another device, where the options are
+- A **sample** is one run of the collection script (see Technical notes of MON-P1) on a device,
+  or its equivalent. This device is read inside the Shell, with no process: the same `/proc`
+  files, read asynchronously, and the filesystem sizes from asynchronous `statfs` calls (see
+  Filesystems in Metrics). Another device runs the script in a loop over one long-lived
+  connection, its **stream**:
+  `ssh <options> <name> 'exec sh -c '"'"'<loop>'"'"' hostswatch <interval>'`, where `<loop>`
+  runs the script, then sleeps `$1` seconds (the refresh interval), and again; each run's output,
+  up to its `@@end` line, is one sample. A sample of another device is the newest block its
+  stream printed since the previous sample, or the next one. The options are
   `-T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2
   -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o PermitLocalCommand=no
   -o UpdateHostKeys=no -o ControlMaster=auto -o ControlPath=<runtime>/hostswatch/%C
-  -o ControlPersist=120`. The `exec sh -c` wrapper makes the script run in `sh` whatever the
+  -o ControlPersist=120`. The `exec sh -c` wrapper makes the loop run in `sh` whatever the
   remote login shell is, as long as that shell accepts a `-c` command. Every other SSH setting,
   such as the user, the key, the port, or a `HostName`, comes from the user's `~/.ssh/config`.
 - `<runtime>` is the user runtime directory (`GLib.get_user_runtime_dir()`). Hostswatch creates
   `<runtime>/hostswatch` with mode 0700 when the extension is enabled; when it cannot, the
-  `ControlMaster`, `ControlPath`, and `ControlPersist` options are left out and each sample logs in
-  anew. The persistent connection means one SSH login per device for as long as it is sampled,
-  not one per sample; it closes 2 minutes after the device's last sample, so it outlives the
-  longest refresh interval. After a sample of another device times out or exits with 255,
-  Hostswatch closes that device's shared connection (`ssh -O exit`), so a connection left dead by
-  a suspend or a network change does not fail the retry too.
+  `ControlMaster`, `ControlPath`, and `ControlPersist` options are left out and each stream logs
+  in anew. The persistent connection means one SSH login per device for as long as it is sampled,
+  not one per stream; it closes 2 minutes after the device's last stream. After a sample of
+  another device times out or its stream exits with 255, Hostswatch closes that device's shared
+  connection (`ssh -O exit`), so a connection left dead by a suspend or a network change does not
+  fail the retry too.
+- A stream is opened by the first sample of a device, and again by the first sample after a
+  failure, after a change of the refresh interval, or after a change of the device's name. It is
+  killed when its sample fails, when the device stops being sampled, and on disable; in steady
+  state, sampling starts no process.
 - The devices sampled are:
   - this device, when the top bar shows it or the menu is open;
   - every pinned watchable device, always;
@@ -104,7 +115,9 @@ and the preferences window; open it in a browser. Where it and the rules disagre
   the menu cuts the 30-second wait short.
 - A sample fails when the command cannot start, runs longer than 10 seconds, exits with a code
   other than 0, or its output does not hold the `@@end` marker and a `meminfo` section with
-  `MemTotal` and `MemAvailable`. At 10 seconds the sample is settled as failed at once, whether or
+  `MemTotal` and `MemAvailable`. For another device, it runs longer than 10 seconds when its
+  stream prints no block within 10 seconds of the sample's start, and it fails as an exit when its
+  stream ends. At 10 seconds the sample is settled as failed at once, whether or
   not its process has exited and its pipes closed: the process is killed and its reply, if one
   comes later, is ignored. The device then keeps its last values, marked stale, with the error of
   Errors.
@@ -136,7 +149,7 @@ average would not be a current value.
 | Memory pressure | `some avg10` and `full avg10` of `/proc/pressure/memory`, in percent; `n/a` when the file is missing |
 | CPU usage | `1 − Δ(idle + iowait) / Δ(user + nice + system + idle + iowait + irq + softirq + steal)` of the `cpu` line of `/proc/stat`, in percent |
 | Load average | The three first fields of `/proc/loadavg`, with the CPU count: the number of `cpuN` lines of `/proc/stat` |
-| Filesystems | The `df -klPT` rows of local filesystems, without the FUSE ones (type `fuse` or `fuse.*`, such as a cloud drive) and with `df` stopped after 3 seconds, so a hung mount cannot stall the sample; one per distinct device (first column), each at its shortest mount point, sorted by mount point, at most 6; size and used in KiB |
+| Filesystems | The `df -klPT` rows of local filesystems, without the FUSE ones (type `fuse` or `fuse.*`, such as a cloud drive) and with `df` sent SIGTERM after 3 seconds and SIGKILL a second later, so a hung mount cannot stall the sample; one per distinct device (first column), each at its shortest mount point, sorted by mount point, at most 6; size and used in KiB. On this device, the same filesystems come from `/proc/self/mounts` (those `df -l` keeps, less the types the script excludes and FUSE) with their `statfs` size and used, and none when the sizes take over 3 seconds |
 | Disk I/O | Δ sectors read and written (fields 6 and 10 of `/proc/diskstats`) × 512 per second, summed over whole disks: names matching `^(sd[a-z]+\|vd[a-z]+\|xvd[a-z]+\|nvme\d+n\d+\|mmcblk\d+)$` |
 | Network | Δ received and transmitted bytes of `/proc/net/dev` per second, summed over every interface except `lo` and names starting with `veth`, `docker`, `br-`, `virbr`, `cni`, `flannel`, or `tailscale` |
 
@@ -206,8 +219,8 @@ From top to bottom:
 A device row shows:
 
 - a dot: green when online (this device always is), grey when offline;
-- the name, followed by `this device` in dim text on this device's row, and a pin glyph when
-  pinned;
+- the name, followed by `this device` in dim text on this device's row, or by the pin button on
+  any other row (see Pinning);
 - on the right, for a watchable device with values: a horizontal mini gauge (40 by 6 px, colored
   by level) and the memory used and total, such as `41.2 / 62.0 GiB`; when the last sample failed:
   the error's short text (see Errors) in amber, in place of the values; with no values and no
@@ -215,10 +228,10 @@ A device row shows:
   watchable: `shared device` when shared in, else its `OS` (`unknown OS` when missing), or
   `no SSH name` for an invalid name; offline: `last seen <relative time>`.
 
-Activating a row expands it below itself, and collapses any other; activating the expanded row
-collapses it. The menu stays open. A refresh updates the rows in place: the expanded row stays
-expanded as long as its device is listed. An offline or unwatchable device expands too, to show
-its pin action.
+Activating a watchable device's row expands it below itself, and collapses any other;
+activating the expanded row collapses it. Activating the row of a device that is not watchable
+does nothing: it has no details. The menu stays open. A refresh updates the rows in place: the
+expanded row stays expanded as long as its device is listed.
 
 The expanded details of a watchable device, each line in this order:
 
@@ -227,22 +240,27 @@ The expanded details of a watchable device, each line in this order:
 3. `Pressure 0.0% some · 0.0% full`.
 4. **CPU** `34% · load 2.10 1.85 1.50 · 16 CPUs`.
 5. **Disk**: one line per filesystem, `<mount>` with a mini gauge (neutral color) and
-   `412 of 952 GiB`, then `I/O ↓ 1.2 MB/s read · ↑ 300 kB/s write`.
+   `412 of 952 GiB`, then `I/O ↓ 1.2 MB/s read · ↑ 300 kB/s write`. The filesystem lines form a
+   grid: their gauges start at one x, and their sizes are right-aligned on one edge.
 6. **Network** `↓ 1.2 MB/s · ↑ 300 kB/s`.
 7. When the last sample failed: the error's long text, then `Updated <relative time> ago` when
    stale values are shown (`Updated just now` under a minute). Stale values in the details are at 60 % opacity.
-8. The pin action (see Pinning), except on this device's row.
 
-Before the first sample of a watchable device ends, the details show `Sampling…` and the pin
-action. An unwatchable device's details hold only the pin action.
+The numbers of lines 1 to 6 are bold (a percent sign with its number), and their words and units
+stay regular, so the values read at a glance; at the critical level the memory line is bold in
+full, as its red already says. Before the first sample of a watchable device
+ends, the details show `Sampling…`.
 
 ## Pinning
 
-- **Pin to top bar** and **Unpin from top bar** are actions of an expanded row of any device but
-  this one. Pinning adds the device at the end of the pin order; unpinning removes it. With 5
-  devices pinned, **Pin to top bar** is insensitive and reads `Top bar full: unpin a device
-  first`. The menu
-  stays open and the top bar updates at once.
+- Every row but this device's has a pin button after the name. A pinned device's pin always
+  shows; an unpinned device's pin shows dimmed while its row is hovered or focused, and is
+  hidden otherwise; a hidden pin does not react, so a tap there expands the row. Clicking the pin
+  pins or unpins the device and leaves the rows as they were (it neither expands nor collapses
+  one). From the keyboard, <kbd>P</kbd> on a focused row does the same. Its accessible name is
+  `Pin to top bar` or `Unpin from top bar`. Pinning adds the device at the end of the pin order; unpinning removes it. With 5
+  devices pinned, an unpinned device's pin stays hidden and does not react. The menu stays open
+  and the top bar updates at once.
 - Pins are stored as `(ID, name)` pairs; the stored name is refreshed when the list shows a new
   name for the ID. A stored value edited elsewhere is read with each ID once, the first 5 only.
 - Unpinned devices are no longer sampled once the menu closes.
@@ -300,10 +318,11 @@ An Adwaita preferences window with one page; every change applies at once.
 ## Security and privacy
 
 - Every command is an argument array, never a shell string built from data: the only shell
-  strings are the fixed collection script and its fixed wrapper.
+  strings are the fixed collection script, its fixed loop, and their fixed wrapper, whose one
+  argument is the refresh interval, an integer of the schema's range.
 - A name is passed to `ssh` only when it is a valid SSH target (see Device names): it cannot start
   with `-`, so it is never read as an option.
-- Hostswatch only reads `/proc` and runs `df` on a device: it writes nothing there beyond what the
+- Hostswatch only reads `/proc` and runs `df` (this device: `statfs`) on a device: it writes nothing there beyond what the
   device's SSH server records of a login, and its SSH sessions forward nothing and run no local
   command. The SSH destination, and any proxy, are the user's own `~/.ssh/config` for the
   device's name.
@@ -375,7 +394,7 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
     echo "@@$f"; cat /proc/$f 2>/dev/null
   done
   echo @@boot_id; cat /proc/sys/kernel/random/boot_id 2>/dev/null
-  echo @@df; timeout 3 df -klPT -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null
+  echo @@df; timeout -k 1 3 df -klPT -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null
   echo @@end
   ```
 
@@ -385,9 +404,10 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
   tailtray's, the time limit settles the result at once and cancels that call's own
   `Gio.Cancellable`, without waiting for EOF: a child left by the command can hold the pipes open
   (greenlight met it with `gh`). Make
-  the time limit overridable by `HOSTSWATCH_TIMEOUT_SECONDS` for the tests, and the local command
-  by `HOSTSWATCH_LOCAL_COMMAND` (an executable run instead of `sh`, with the same arguments), which
-  the headless scripts point at `scripts/fake-collect`; and this device's name by
+  the time limit overridable by `HOSTSWATCH_TIMEOUT_SECONDS` for the tests, and the local reader
+  by `HOSTSWATCH_LOCAL_COMMAND` (an executable run as `<command> -c <script>` for each sample of
+  this device, in place of reading `/proc`), which the headless scripts point at
+  `scripts/fake-collect`; and this device's name by
   `HOSTSWATCH_LOCAL_NAME`, so headless screenshots never show a real host name.
 - **Pure modules** (no `gi://` import), tested by `node --test`: `parse.js` (script output to a
   sample), `metrics.js` (rates from two samples), `levels.js`, `format.js`, `errors.js`,
@@ -405,7 +425,7 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
   the chips, so it works the same with the pointer-press code of Shell 49 and the
   `Clutter.ClickGesture` of Shell 51.
 - **Rows that keep the menu open**: `PopupBaseMenuItem.activate()` emits `activate`, which closes
-  the menu. Device rows and the pin action override `activate()` to act without calling the
+  the menu. Device rows override `activate()` to act without calling the
   parent, as tailtray's keep-open rows do; keyboard activation goes through the same method.
 - **Shell 51**: `PopupMenu.open()` and `close()` take a parameters object in 51
   (gjs.guide porting guide); call them only through `PanelMenu.Button`'s own handling, or pass
@@ -435,11 +455,11 @@ row), Preferences (Pinned devices, `pinned-devices`).
   list and its sort, watchability, the `tailscale` failure reasons, pin storage and renames.
 - Headless GNOME Shell 49 and 51 with `scripts/fake-tailscale` and `scripts/fake-ssh` (answering
   per target from fixture files, recording calls): screenshots of two pinned chips (one
-  `critical`), the top bar with 5 pinned devices and the insensitive pin action, the menu with
+  `critical`), the top bar with 5 pinned devices and no pin on a hovered unpinned row, the menu with
   every row kind, a failed device's details for each error, the status
   line, and the Pinned devices group. Calls counted: no SSH call for an unpinned device while the
   menu is closed; one sample in flight per device; a failed device is sampled again after 30 s,
-  not 5 s; pin and unpin from the menu change `pinned-devices` and the chips at once; clicking a
+  not 5 s; pin and unpin from a row's pin button change `pinned-devices` and the chips at once; clicking a
   chip opens the menu with that device expanded; at 1280 px, 6 chips fold the last ones into
   `+N`, red when one of them is critical.
 - A real run between two tailnet machines, each watching the other, shows both chips with values

@@ -38,13 +38,20 @@ headless_reexec() {
     export WORK HL_INSIDE=1 XDG_DATA_HOME=$WORK/data XDG_CONFIG_HOME=$WORK/config
     export XDG_CACHE_HOME=$WORK/cache
     export GSETTINGS_BACKEND=keyfile GTK_A11Y=none
+    # A remote that does not exist keeps the shell off the session's PipeWire, so a microphone in
+    # use on the desktop never shows its privacy indicator in the screenshots.
+    export PIPEWIRE_REMOTE=hostswatch-none
     export GSETTINGS_SCHEMA_DIR=$XDG_DATA_HOME/gnome-shell/extensions/$HL_UUID/schemas
     # The display name stays short: the Wayland socket path must fit in 108 bytes.
     export WAYLAND_DISPLAY=hw-hl-$$
     # The fake answers in place of `sh -c <script>`, so no run reads a real device.
     export HOSTSWATCH_FAKE_DIR=$WORK/fake
     export HOSTSWATCH_LOCAL_COMMAND=$HL_ROOT/scripts/fake-collect HOSTSWATCH_LOCAL_NAME=atlas
-    mkdir -p "$WORK/bin" "$HOSTSWATCH_FAKE_DIR"
+    # The directory the automatic terminal choice searches, in place of PATH, for the shell and the
+    # preferences window both: no terminal of this host is ever seen, and a fake records its call.
+    export HOSTSWATCH_TERMINAL_PATH=$WORK/terminals
+    mkdir -p "$WORK/bin" "$HOSTSWATCH_FAKE_DIR" "$HOSTSWATCH_TERMINAL_PATH"
+    ln -s "$HL_ROOT/scripts/fake-terminal" "$HOSTSWATCH_TERMINAL_PATH/ptyxis"
     # The fakes come first on PATH, so no run reaches a real tailnet or device.
     ln -s "$HL_ROOT/scripts/fake-collect" "$WORK/bin/ssh"
     ln -s "$HL_ROOT/scripts/fake-tailscale" "$WORK/bin/tailscale"
@@ -66,6 +73,15 @@ fake_reset() {
     rm -f "$HOSTSWATCH_FAKE_DIR"/*
     cp "$HL_ROOT/tests/fixtures/status.json" "$HOSTSWATCH_FAKE_DIR/status.json"
     : >"$HOSTSWATCH_FAKE_DIR/calls.log"
+}
+
+# terminals_set NAME...: the fake terminals the automatic choice finds, and no other; none empties it.
+terminals_set() {
+    rm -f "$HOSTSWATCH_TERMINAL_PATH"/*
+    local name
+    for name in "$@"; do
+        ln -s "$HL_ROOT/scripts/fake-terminal" "$HOSTSWATCH_TERMINAL_PATH/$name"
+    done
 }
 
 # fake_status JSON: replaces what `tailscale status --json` prints, edited by a Python expression
@@ -94,7 +110,12 @@ fake_unset() {
     rm -f "$HOSTSWATCH_FAKE_DIR/$1"
 }
 
-# The number of calls the fake received for a target.
+# The number of samples the fake printed for a target: over SSH, one stream prints many.
+fake_samples() {
+    cat "$HOSTSWATCH_FAKE_DIR/$1.state" 2>/dev/null || echo 0
+}
+
+# The number of calls the fake received for a target: the processes started for it.
 fake_count() {
     python3 -c '
 import json, sys
@@ -126,6 +147,9 @@ JS
     gsettings set org.gnome.shell disable-user-extensions false
     gsettings set org.gnome.shell welcome-dialog-last-shown-version "'999'"
     gsettings set org.gnome.desktop.interface color-scheme "'prefer-dark'"
+    # The session never goes idle: a run past 5 minutes would otherwise lock the screen, and the
+    # lock screen disables the extension.
+    gsettings set org.gnome.desktop.session idle-delay 0
 
     shell_start
 }
@@ -137,6 +161,7 @@ shell_start() {
     wait_for "Main.extensionManager.lookup('$HL_UUID')?.state === 1"
     wait_for "Main.layoutManager._startingUp === false"
     pointer_create
+    keyboard_create
     # The unsafe-mode helper makes the Shell announce it; keep that banner out of screenshots.
     shell_eval "Main.messageTray.getSources().forEach(source => source.destroy()); 'ok'" >/dev/null
     wait_for "!Main.messageTray._banner"
@@ -154,6 +179,24 @@ pointer_create() {
         shell_eval "globalThis.__pointer.notify_absolute_motion(GLib.get_monotonic_time(), 640, 400); 'ok'" >/dev/null
         sleep 0.3
     done
+}
+
+# Creates the virtual keyboard, and presses Shift once: the first event of a new device is lost.
+keyboard_create() {
+    shell_eval "globalThis.__keyboard = global.stage.context.get_backend().get_default_seat()
+        .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE); 'ok'" >/dev/null
+    key_press Shift_L
+}
+
+# Presses and releases a key of the virtual keyboard, given by its Clutter.KEY_ name (Return).
+key_press() {
+    shell_eval "(() => {
+        const t = GLib.get_monotonic_time();
+        globalThis.__keyboard.notify_keyval(t, Clutter.KEY_$1, Clutter.KeyState.PRESSED);
+        globalThis.__keyboard.notify_keyval(t + 9000, Clutter.KEY_$1, Clutter.KeyState.RELEASED);
+        return 'pressed';
+    })()" >/dev/null
+    sleep 0.4
 }
 
 # Stops the shell and starts it again on the same settings, as a GNOME Shell restart does.

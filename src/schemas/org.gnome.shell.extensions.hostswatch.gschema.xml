@@ -41,5 +41,10 @@
       <summary>Pinned devices</summary>
       <description>The devices the top bar shows after this device, in order, each as its Tailscale node ID and the name it had when last seen; at most 5.</description>
     </key>
+    <key name="terminal-command" type="s">
+      <default>''</default>
+      <summary>Terminal command</summary>
+      <description>The terminal that Open htop runs the program in, split like a shell command line; the program is appended to it. Empty means the first terminal found: xdg-terminal-exec, ptyxis, gnome-terminal, kgx.</description>
+    </key>
   </schema>
 </schemalist>

@@ -15,13 +15,18 @@ import {
 } from './devices.js';
 import {sampleError} from './errors.js';
 import {
-    formatPercent, formatPressure, formatRate, formatUsedOf, formatUsedSlash, relativeTime,
+    boldNumbers, formatPercent, formatPressure, formatRate, formatUsedOf, formatUsedSlash, relativeTime,
 } from './format.js';
 import {memoryLevel} from './levels.js';
+import {LocalReader} from './local.js';
 import {memoryUsed, swapUsed} from './metrics.js';
-import {COLLECT_SCRIPT, parseSample} from './parse.js';
+import {COLLECT_SCRIPT, parseSample, STREAM_SCRIPT} from './parse.js';
 import {CommandRunner} from './runner.js';
 import {Sampler} from './sampler.js';
+import {Streams} from './stream.js';
+import {chooseTerminal, failedToOpen, openItemView, programArgv} from './terminal.js';
+import {terminalEnvironment} from './terminal-env.js';
+import {chipView, processRows, sameView, STALE_OPACITY} from './views.js';
 
 // Pixels kept free between the chips and the clock, and between two chips.
 const CHIP_MARGIN = 12;
@@ -36,10 +41,19 @@ const SSH_OPTIONS = [
     '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no', '-o', 'UpdateHostKeys=no',
 ];
 const LIST_HEIGHT = 480;
-const NAME_MAX_CHARS = 12;
-const STALE_OPACITY = 153;
 const DIM_OPACITY = 170;
 const LEVEL_CLASSES = ['normal', 'warning', 'critical'].map(level => `hostswatch-level-${level}`);
+
+/**
+ * A sample from the script's output, or the error of output that is not one. `skipped` marks a
+ * sample of this device that read no process, since the menu was closed when it started.
+ */
+function toSample(text, name, remote, skipped = false) {
+    const sample = parseSample(text);
+    if (sample && skipped)
+        sample.processesSkipped = true;
+    return sample ? {sample} : {error: sampleError({exitCode: 0}, name, remote)};
+}
 
 /** A label that wraps instead of ellipsizing, which would silently disable `line_wrap`. */
 function wrapLabel(text, params = {}) {
@@ -50,11 +64,29 @@ function wrapLabel(text, params = {}) {
     return label;
 }
 
+// The setters below leave an actor alone when it already shows the value: a render that
+// changes nothing then costs no relayout and no restyle.
+
+function setBoldNumbers(label, text) {
+    if (label.text === text)
+        return;
+    label.text = text; // notifies the accessible name, which set_markup() alone does not
+    label.clutter_text.set_markup(boldNumbers(text));
+}
+
+/** Adds or removes a style class, only when the actor does not have it as asked already. */
+function setStyleClass(actor, name, on) {
+    if (actor.has_style_class_name(name) === on)
+        return;
+    if (on)
+        actor.add_style_class_name(name);
+    else
+        actor.remove_style_class_name(name);
+}
+
 function setLevelClass(actor, level) {
     for (const name of LEVEL_CLASSES)
-        actor.remove_style_class_name(name);
-    if (level)
-        actor.add_style_class_name(`hostswatch-level-${level}`);
+        setStyleClass(actor, name, name === `hostswatch-level-${level}`);
 }
 
 /**
@@ -66,6 +98,8 @@ class Gauge {
     constructor(styleClass, vertical) {
         this._vertical = vertical;
         this._percent = 0;
+        this._level = null;
+        this._length = null;
         this.actor = new St.Widget({
             style_class: `hostswatch-gauge ${styleClass}`,
             layout_manager: new Clutter.BinLayout(),
@@ -84,7 +118,11 @@ class Gauge {
     }
 
     set(percent, level) {
-        this._percent = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+        percent = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+        if (percent === this._percent && level === this._level)
+            return;
+        this._percent = percent;
+        this._level = level;
         setLevelClass(this.actor, level);
         this._sync();
     }
@@ -93,6 +131,10 @@ class Gauge {
         const box = this.actor.get_allocation_box();
         const size = this._vertical ? box.get_height() : box.get_width();
         const length = Math.round(size * this._percent / 100);
+        // A change of percent that moves no pixel leaves the fill alone.
+        if (length === this._length)
+            return;
+        this._length = length;
         if (this._vertical)
             this._fill.height = length;
         else
@@ -127,6 +169,8 @@ class Chip {
         this.actor.add_child(this.gauge.actor);
         this.actor.add_child(this.name);
         this.actor.add_child(this.value);
+        // What the chip shows, as chipView() gives it; null before the first render.
+        this.view = null;
     }
 }
 
@@ -148,8 +192,19 @@ class Details {
         this.memory = this._line('Memory');
         this.swap = this._line('Swap');
         this.pressure = this._line('Pressure');
+        // A grid like the disks', so the PIDs and sizes line up whatever the names.
+        this.processes = new St.Widget({
+            style_class: 'hostswatch-processes', x_expand: true,
+            layout_manager: new Clutter.GridLayout({column_spacing: 8}),
+        });
+        this.values.add_child(this.processes);
+        this.processLines = [];
         this.cpu = this._line('CPU');
-        this.disks = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true});
+        // A grid, so the gauges and sizes of the disk lines line up whatever the mount names.
+        this.disks = new St.Widget({
+            style_class: 'hostswatch-disks', x_expand: true,
+            layout_manager: new Clutter.GridLayout({column_spacing: 8}),
+        });
         this.values.add_child(this.disks);
         this.diskLines = [];
         this.diskKey = null;
@@ -171,6 +226,45 @@ class Details {
         return line;
     }
 
+    /**
+     * One line per process, or one line holding a message (a string), rebuilt only when their
+     * number changes. A name is a label's text, never markup.
+     */
+    setProcesses(rows) {
+        const count = typeof rows === 'string' ? 1 : rows.length;
+        if (count !== this.processLines.length) {
+            this.processes.destroy_all_children();
+            this.processLines = [];
+            const grid = this.processes.layout_manager;
+            for (let i = 0; i < count; i++) {
+                const line = {
+                    caption: new St.Label({text: i === 0 ? 'Processes' : '', style_class: 'hostswatch-caption'}),
+                    name: new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER}),
+                    pid: new St.Label({
+                        opacity: DIM_OPACITY, style_class: 'hostswatch-size',
+                        x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.CENTER,
+                    }),
+                    size: new St.Label({
+                        style_class: 'hostswatch-size',
+                        x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.CENTER,
+                    }),
+                };
+                [line.caption, line.name, line.pid, line.size]
+                    .forEach((actor, column) => grid.attach(actor, column, i, 1, 1));
+                this.processLines.push(line);
+            }
+        }
+        const list = typeof rows === 'string' ? [{name: rows, pid: '', size: ''}] : rows;
+        list.forEach(({name, pid, size}, i) => {
+            const line = this.processLines[i];
+            if (line.name.text !== name)
+                line.name.text = name;
+            if (line.pid.text !== pid)
+                line.pid.text = pid;
+            setBoldNumbers(line.size, size);
+        });
+    }
+
     /** One line per filesystem, rebuilt only when the mount points change. */
     setDisks(filesystems) {
         const key = (filesystems ?? []).map(f => f.mount).join('\n');
@@ -178,12 +272,19 @@ class Details {
             this.disks.destroy_all_children();
             this.diskLines = [];
             const list = filesystems?.length ? filesystems : [null];
+            const grid = this.disks.layout_manager;
             list.forEach((_filesystem, i) => {
-                const line = this._line(i === 0 ? 'Disk' : '', this.disks);
-                line.gauge = new Gauge('hostswatch-mini-gauge', false);
-                line.sizeLabel = new St.Label({style_class: 'hostswatch-size', y_align: Clutter.ActorAlign.CENTER});
-                line.add_child(line.gauge.actor);
-                line.add_child(line.sizeLabel);
+                const line = {
+                    caption: new St.Label({text: i === 0 ? 'Disk' : '', style_class: 'hostswatch-caption'}),
+                    text: new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER}),
+                    gauge: new Gauge('hostswatch-mini-gauge', false),
+                    sizeLabel: new St.Label({
+                        style_class: 'hostswatch-size',
+                        x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.CENTER,
+                    }),
+                };
+                [line.caption, line.text, line.gauge.actor, line.sizeLabel]
+                    .forEach((actor, column) => grid.attach(actor, column, i, 1, 1));
                 this.diskLines.push(line);
             });
             this.diskKey = key;
@@ -200,7 +301,7 @@ class Details {
             line.text.text = filesystem.mount;
             line.gauge.actor.visible = true;
             line.gauge.set(filesystem.used / filesystem.size * 100, 'normal');
-            line.sizeLabel.text = formatUsedOf(filesystem.used, filesystem.size);
+            setBoldNumbers(line.sizeLabel, formatUsedOf(filesystem.used, filesystem.size));
         });
     }
 }
@@ -209,11 +310,26 @@ export default class HostswatchExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
         this._runner = new CommandRunner();
+        this._local = new LocalReader();
+        this._streams = new Streams({
+            setTimer: (milliseconds, callback) => this._setTimer(milliseconds, callback),
+            clearTimer: id => GLib.Source.remove(id),
+            // The wall clock: the monotonic one stops while the machine is suspended.
+            now: () => GLib.get_real_time() / 1000,
+        });
         // HOSTSWATCH_LOCAL_NAME replaces the host name in the headless runs, so their
         // screenshots never show a real machine.
         const hostName = GLib.getenv('HOSTSWATCH_LOCAL_NAME') || GLib.get_host_name() || 'localhost';
         this._localName = hostName.split('.')[0].toLowerCase();
-        this._localCommand = GLib.getenv('HOSTSWATCH_LOCAL_COMMAND') || CommandRunner.find('sh');
+        // This device is read from /proc in the Shell itself. HOSTSWATCH_LOCAL_COMMAND replaces
+        // that with a command run as `sh -c <script>` would be: the headless runs answer from a
+        // fake that way.
+        this._localCommand = GLib.getenv('HOSTSWATCH_LOCAL_COMMAND') || null;
+        // The watches of the terminals this extension spawns: a disable cancels them, which never
+        // kills a terminal, and an exit after a disable notifies nothing.
+        this._terminalWatches = new Gio.Cancellable();
+        this._terminalEnvironment = terminalEnvironment();
+        this._terminal = this._chooseTerminal();
         this._ssh = CommandRunner.find('ssh');
         this._tailscale = CommandRunner.find('tailscale');
         this._controlOptions = this._controlMaster();
@@ -226,20 +342,21 @@ export default class HostswatchExtension extends Extension {
         this._renderId = 0;
         this._sampler = new Sampler({
             collect: id => this._collect(id),
-            setTimer: (milliseconds, callback) => GLib.timeout_add(
-                GLib.PRIORITY_DEFAULT, milliseconds, () => {
-                    callback();
-                    return GLib.SOURCE_REMOVE;
-                }),
+            setTimer: (milliseconds, callback) => this._setTimer(milliseconds, callback),
             clearTimer: id => GLib.Source.remove(id),
             now: () => GLib.get_monotonic_time() / 1000,
             intervalSeconds: () => this._settings.get_int('refresh-interval'),
+            menuOpen: () => this._menuOpen,
             onChange: () => this._queueRender(),
+            // A device no longer sampled closes its stream.
+            release: id => this._streams?.close(id),
         });
 
         this._buildIndicator();
         this._buildMenu();
-        this._settingsId = this._settings.connect('changed', () => {
+        this._settingsId = this._settings.connect('changed', (_settings, key) => {
+            if (key === 'terminal-command')
+                this._terminal = this._chooseTerminal();
             this._updateTargets();
             this._render();
         });
@@ -249,6 +366,8 @@ export default class HostswatchExtension extends Extension {
     }
 
     disable() {
+        this._terminalWatches?.cancel();
+        this._terminalWatches = null;
         for (const [object, id] of this._panelSignals ?? [])
             object.disconnect(id);
         this._panelSignals = null;
@@ -269,6 +388,10 @@ export default class HostswatchExtension extends Extension {
         // kills the processes themselves.
         this._sampler?.destroy();
         this._sampler = null;
+        this._streams?.destroy();
+        this._streams = null;
+        this._local?.destroy();
+        this._local = null;
         this._runner?.destroy();
         this._runner = null;
         // The list is in the menu's actors but not among its items: destroy it by hand.
@@ -279,6 +402,18 @@ export default class HostswatchExtension extends Extension {
         this._chips = null;
         this._entries = null;
         this._settings = null;
+    }
+
+    /** The terminal Open htop runs in, from the setting and this process's environment. */
+    _chooseTerminal() {
+        return chooseTerminal(this._settings.get_string('terminal-command'), this._terminalEnvironment);
+    }
+
+    _setTimer(milliseconds, callback) {
+        return GLib.timeout_add(GLib.PRIORITY_DEFAULT, milliseconds, () => {
+            callback();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     /**
@@ -374,25 +509,61 @@ export default class HostswatchExtension extends Extension {
         this._sampler.setTargets(targets);
     }
 
+    /** Starts a sample of a device: {result, kill()}, as the sampler expects it. */
     _collect(id) {
         const device = this._devices().find(d => d.id === id);
-        const remote = device && !device.local;
-        const argv = remote
-            ? [this._ssh, ...SSH_OPTIONS, ...this._controlOptions, device.name, `exec sh -c '${COLLECT_SCRIPT}'`]
-            : [this._localCommand, '-c', COLLECT_SCRIPT];
-        const handle = this._runner.start(argv, SAMPLE_TIMEOUT_SECONDS);
+        if (device && !device.local)
+            return this._collectRemote(device);
+        const name = device?.name ?? id;
+        if (!this._localCommand) {
+            // This device's processes are read only when the details can show them: it is decided
+            // when the sample starts.
+            const processes = this._menuOpen;
+            const handle = this._local.start(this._runner.timeLimit(SAMPLE_TIMEOUT_SECONDS), processes);
+            const result = handle.result.then(reply => (reply.timedOut
+                ? {error: sampleError(reply, name)} : toSample(reply.text, name, false, !processes)));
+            return {result, kill: handle.kill};
+        }
+        const handle = this._runner.start([this._localCommand, '-c', COLLECT_SCRIPT], SAMPLE_TIMEOUT_SECONDS);
         const result = handle.result.then(reply => {
-            if (reply.missing && !remote)
-                reply = {...reply, missing: false, spawnError: 'sh not found'};
-            if (!reply.timedOut && !reply.killed && reply.exitCode === 0) {
-                const sample = parseSample(reply.stdout);
-                if (sample)
-                    return {sample};
+            if (reply.missing)
+                reply = {...reply, missing: false, spawnError: `${this._localCommand} not found`};
+            if (!reply.timedOut && !reply.killed && reply.exitCode === 0)
+                return toSample(reply.stdout, name, false);
+            return {error: sampleError(reply, name, false)};
+        });
+        return {result, kill: handle.kill};
+    }
+
+    /**
+     * The next sample of another device, from its stream: one SSH connection that runs the
+     * script in a loop, opened at the first sample and again after a failure, an interval
+     * change, or a name change.
+     */
+    _collectRemote(device) {
+        // The interval is an integer of the schema's range, so the fixed wrapper stays fixed.
+        const interval = this._settings.get_int('refresh-interval');
+        const argv = [
+            this._ssh, ...SSH_OPTIONS, ...this._controlOptions, device.name,
+            `exec sh -c '${STREAM_SCRIPT}' hostswatch ${interval}`,
+        ];
+        // A block kept longer than two intervals is stale: the next one is due by then.
+        const handle = this._streams.next(device.id, argv.join('\n'),
+            this._runner.timeLimit(SAMPLE_TIMEOUT_SECONDS) * 1000, 2 * interval * 1000,
+            (onText, onEnd) => this._runner.stream(argv, onText, onEnd));
+        const result = handle.result.then(reply => {
+            if (reply.text !== undefined) {
+                const sample = toSample(reply.text, device.name, true);
+                // A failed sample closes its stream, so the retry opens a new one (MON, Sampling).
+                if (sample.error)
+                    handle.kill();
+                return sample;
             }
+            const failure = reply.timedOut ? reply : reply.end;
             // A dead shared connection (after a suspend, a network change) would fail the retry too.
-            if (remote && this._controlOptions.length && (reply.timedOut || reply.exitCode === 255))
+            if (this._controlOptions.length && (failure.timedOut || failure.exitCode === 255))
                 this._runner?.start([this._ssh, ...this._controlOptions, '-O', 'exit', device.name], 5);
-            return {error: sampleError(reply, device?.name ?? id, remote)};
+            return {error: sampleError(failure, device.name, true)};
         });
         return {result, kill: handle.kill};
     }
@@ -453,8 +624,11 @@ export default class HostswatchExtension extends Extension {
                 if (chosen)
                     this._expanded = chosen;
             }
-            if (open)
+            if (open) {
                 this._readStatus();
+                // A terminal may have been installed since the last choice.
+                this._terminal = this._chooseTerminal();
+            }
             this._updateTargets();
             if (open)
                 this._sampler.menuOpened();
@@ -518,31 +692,50 @@ export default class HostswatchExtension extends Extension {
             text: 'this device', opacity: DIM_OPACITY, style_class: 'hostswatch-this',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        row.pinIcon = new St.Icon({
-            icon_name: 'view-pin-symbolic', style_class: 'popup-menu-icon hostswatch-pin-icon',
-            opacity: DIM_OPACITY, y_align: Clutter.ActorAlign.CENTER,
+        // Pinned: always shown. Not pinned: shown dimmed while the row is hovered or focused, and
+        // not at all once the top bar is full. A click toggles the pin and leaves the row as it is.
+        // The Shell's focus moves from row to row and never into one, so the keyboard pins with P
+        // on the focused row.
+        row.pinButton = new St.Button({
+            style_class: 'hostswatch-pin-button', can_focus: false, y_align: Clutter.ActorAlign.CENTER,
+            child: new St.Icon({icon_name: 'view-pin-symbolic', style_class: 'popup-menu-icon hostswatch-pin-icon'}),
         });
+        row.pinButton.connect('clicked', () => this._togglePin(device.id));
+        row.connect('key-press-event', (_actor, event) => {
+            if (![Clutter.KEY_p, Clutter.KEY_P].includes(event.get_key_symbol()) || !row.pinButton.reactive)
+                return Clutter.EVENT_PROPAGATE;
+            this._togglePin(device.id);
+            return Clutter.EVENT_STOP;
+        });
+        for (const signal of ['notify::hover', 'key-focus-in', 'key-focus-out'])
+            row.connect(signal, () => this._renderPinButton(row));
         row.spacer = new St.Widget({x_expand: true});
         row.gauge = new Gauge('hostswatch-mini-gauge', false);
         row.valueLabel = new St.Label({style_class: 'hostswatch-row-value', y_align: Clutter.ActorAlign.CENTER});
         const children = [
-            row.dot, row.nameLabel, row.thisLabel, row.pinIcon, row.spacer, row.gauge.actor, row.valueLabel,
+            row.dot, row.nameLabel, row.thisLabel, row.pinButton, row.spacer, row.gauge.actor, row.valueLabel,
         ];
         for (const child of children)
             row.add_child(child);
         row.onActivate(() => {
+            // Only a watchable device has details to show.
+            if (!row.device.watchable)
+                return;
             this._expanded = this._expanded === device.id ? null : device.id;
             this._render();
         });
         const details = new Details();
-        const pin = new KeepOpenMenuItem({style_class: 'hostswatch-pin'});
-        pin.label = new St.Label({y_align: Clutter.ActorAlign.CENTER});
-        pin.add_child(pin.label);
-        pin.onActivate(() => this._togglePin(device.id));
+        // Under the details, indented like them. Like the rows, it never emits `activate`: the
+        // list's section is not linked to the menu, so the handler closes the menu itself.
+        const open = new KeepOpenMenuItem({style_class: 'hostswatch-open'});
+        open.label = new St.Label({y_align: Clutter.ActorAlign.CENTER});
+        open.add_child(open.label);
+        open.label_actor = open.label;
+        open.onActivate(() => this._openHtop(open.device));
         this._list.addMenuItem(row);
         this._list.addMenuItem(details.item);
-        this._list.addMenuItem(pin);
-        entry = {row, details, pin};
+        this._list.addMenuItem(open);
+        entry = {row, details, open};
         this._entries.set(device.id, entry);
         return entry;
     }
@@ -564,13 +757,16 @@ export default class HostswatchExtension extends Extension {
         this._renderMenu();
     }
 
+    /** Renders the chips, and fits them again in the top bar when one of them changed. */
     _renderChips() {
         const devices = this._chipDevices();
         const wanted = new Set(devices.map(d => d.id));
+        let changed = false;
         for (const [id, chip] of this._chips) {
             if (!wanted.has(id)) {
                 chip.actor.destroy();
                 this._chips.delete(id);
+                changed = true;
             }
         }
         devices.forEach((device, index) => {
@@ -580,12 +776,16 @@ export default class HostswatchExtension extends Extension {
                 this._chips.set(device.id, chip);
                 this._chipBox.add_child(chip.actor);
             }
-            this._chipBox.set_child_at_index(chip.actor, index);
-            this._renderChip(chip, device);
+            if (this._chipBox.get_child_at_index(index) !== chip.actor) {
+                this._chipBox.set_child_at_index(chip.actor, index);
+                changed = true;
+            }
+            changed = this._renderChip(chip, device) || changed;
         });
         this._chipBox.visible = devices.length > 0;
         this._icon.visible = devices.length === 0;
-        this._fitChips();
+        if (changed)
+            this._fitChips();
     }
 
     _queueFit() {
@@ -634,28 +834,18 @@ export default class HostswatchExtension extends Extension {
         setLevelClass(this._more, ['critical', 'warning'].find(level => levels.includes(level)) ?? null);
     }
 
+    /** Renders a chip; false when it already showed the same. */
     _renderChip(chip, device) {
-        const characters = Array.from(device.name);
-        const name = characters.length > NAME_MAX_CHARS
-            ? `${characters.slice(0, NAME_MAX_CHARS - 1).join('')}…` : device.name;
-        chip.name.text = name;
-        if (!device.watchable) {
-            setLevelClass(chip.actor, null);
-            chip.gauge.set(0, null);
-            chip.value.text = device.absent || device.online ? '—' : 'off';
-            chip.actor.opacity = 255;
-            return;
-        }
-        const {state, memory, level} = this._view(device);
-        setLevelClass(chip.actor, level);
-        if (memory) {
-            chip.gauge.set(memory.percent, level);
-            chip.value.text = formatPercent(memory.percent);
-        } else {
-            chip.gauge.set(0, null);
-            chip.value.text = state.error ? '—' : '…';
-        }
-        chip.actor.opacity = state.stale ? STALE_OPACITY : 255;
+        const view = chipView(device, device.watchable ? this._view(device) : undefined);
+        if (sameView(chip.view, view))
+            return false;
+        chip.view = view;
+        chip.name.text = view.name;
+        setLevelClass(chip.actor, view.level);
+        chip.gauge.set(view.percent, view.level);
+        chip.value.text = view.value;
+        chip.actor.opacity = view.opacity;
+        return true;
     }
 
     _renderMenu() {
@@ -667,31 +857,34 @@ export default class HostswatchExtension extends Extension {
             if (!listed.has(id)) {
                 entry.row.destroy();
                 entry.details.item.destroy();
-                entry.pin.destroy();
+                entry.open.destroy();
                 this._entries.delete(id);
             }
         }
         if (this._expanded && !listed.has(this._expanded))
             this._expanded = null;
         devices.forEach((device, index) => {
-            const {row, details, pin} = this._entry(device);
-            this._list.moveMenuItem(row, index * 3);
-            this._list.moveMenuItem(details.item, index * 3 + 1);
-            this._list.moveMenuItem(pin, index * 3 + 2);
+            const {row, details, open} = this._entry(device);
+            // Moving an item re-adds its actor, even to the place it has already.
+            [row, details.item, open].forEach((item, offset) => {
+                if (this._list.box.get_child_at_index(index * 3 + offset) !== item)
+                    this._list.moveMenuItem(item, index * 3 + offset);
+            });
             this._renderRow(row, device);
             this._renderDetails(details, device);
-            this._renderPin(pin, device);
+            this._renderOpen(open, device, details.item.visible);
         });
     }
 
-    _renderPin(pin, device) {
-        pin.visible = this._expanded === device.id && !device.local;
-        if (!pin.visible)
-            return;
+    _renderPinButton(row) {
+        const {device, pinButton} = row;
+        pinButton.visible = !device.local;
         const full = !device.pinned && this._pins().length >= MAX_PINS;
-        pin.label.text = device.pinned ? 'Unpin from top bar'
-            : full ? 'Top bar full: unpin a device first' : 'Pin to top bar';
-        pin.setSensitive(!full);
+        const hovered = row.hover || row.has_key_focus();
+        // Reactive only while shown, so a tap on the blank slot of a row still expands it.
+        pinButton.reactive = device.pinned || (hovered && !full);
+        pinButton.opacity = device.pinned ? 255 : pinButton.reactive ? DIM_OPACITY : 0;
+        pinButton.accessible_name = device.pinned ? 'Unpin from top bar' : 'Pin to top bar';
     }
 
     _togglePin(id) {
@@ -707,9 +900,10 @@ export default class HostswatchExtension extends Extension {
         row.dot.style_class = `hostswatch-dot ${device.online ? 'hostswatch-online' : 'hostswatch-offline'}`;
         row.nameLabel.text = device.name;
         row.thisLabel.visible = device.local;
-        row.pinIcon.visible = device.pinned;
-        row.valueLabel.remove_style_class_name('hostswatch-row-error');
-        row.valueLabel.opacity = DIM_OPACITY;
+        row.device = device;
+        this._renderPinButton(row);
+        setStyleClass(row.valueLabel, 'hostswatch-row-error', device.watchable && state.error !== null);
+        row.valueLabel.opacity = device.watchable && (state.error || memory) ? 255 : DIM_OPACITY;
         if (!device.watchable) {
             row.gauge.actor.visible = false;
             if (!device.online) {
@@ -720,12 +914,9 @@ export default class HostswatchExtension extends Extension {
                     : isSshTarget(device.name) ? device.os || 'unknown OS' : 'no SSH name';
             }
         } else if (state.error) {
-            row.valueLabel.opacity = 255;
             row.gauge.actor.visible = false;
             row.valueLabel.text = state.error.short;
-            row.valueLabel.add_style_class_name('hostswatch-row-error');
         } else if (memory) {
-            row.valueLabel.opacity = 255;
             row.gauge.actor.visible = true;
             row.gauge.set(memory.percent, level);
             row.valueLabel.text = formatUsedSlash(memory.used, memory.total);
@@ -733,10 +924,7 @@ export default class HostswatchExtension extends Extension {
             row.gauge.actor.visible = false;
             row.valueLabel.text = '…';
         }
-        if (this._expanded === device.id)
-            row.add_style_class_name('hostswatch-expanded');
-        else
-            row.remove_style_class_name('hostswatch-expanded');
+        setStyleClass(row, 'hostswatch-expanded', this._expanded === device.id);
     }
 
     _renderDetails(details, device) {
@@ -751,23 +939,25 @@ export default class HostswatchExtension extends Extension {
         details.values.opacity = state.stale ? STALE_OPACITY : 255;
         if (sample) {
             details.gauge.set(memory.percent, level);
-            details.memory.text.text = `${formatUsedOf(memory.used, memory.total)} · ${formatPercent(memory.percent)}`;
+            setBoldNumbers(details.memory.text,
+                `${formatUsedOf(memory.used, memory.total)} · ${formatPercent(memory.percent)}`);
             setLevelClass(details.memory.text, level);
             const swap = swapUsed(sample);
             details.swap.visible = swap !== null;
             if (swap)
-                details.swap.text.text = formatUsedOf(swap.used, swap.total);
-            details.pressure.text.text = sample.pressure
+                setBoldNumbers(details.swap.text, formatUsedOf(swap.used, swap.total));
+            setBoldNumbers(details.pressure.text, sample.pressure
                 ? `${formatPressure(sample.pressure.some)} some · ${formatPressure(sample.pressure.full)} full`
-                : 'n/a';
-            details.cpu.text.text = this._cpuText(sample, state.rates);
+                : 'n/a');
+            details.setProcesses(processRows(sample));
+            setBoldNumbers(details.cpu.text, this._cpuText(sample, state.rates));
             details.setDisks(sample.filesystems);
-            details.io.text.text = sample.disks
+            setBoldNumbers(details.io.text, sample.disks
                 ? `↓ ${formatRate(state.rates?.diskRead)} read · ↑ ${formatRate(state.rates?.diskWrite)} write`
-                : 'n/a';
-            details.network.text.text = sample.network
+                : 'n/a');
+            setBoldNumbers(details.network.text, sample.network
                 ? `↓ ${formatRate(state.rates?.netRx)} · ↑ ${formatRate(state.rates?.netTx)}`
-                : 'n/a';
+                : 'n/a');
         }
         details.error.visible = state.error !== null;
         details.error.text = state.error?.long ?? '';
@@ -777,6 +967,89 @@ export default class HostswatchExtension extends Extension {
             const when = relativeTime(age);
             details.updated.text = when === 'now' ? 'Updated just now' : `Updated ${when} ago`;
         }
+    }
+
+    /** Open htop shows exactly when the details do, whatever the last sample did. */
+    _renderOpen(open, device, shown) {
+        open.device = device;
+        open.visible = shown;
+        const view = openItemView(this._terminal);
+        if (open.label.text !== view.label)
+            open.label.text = view.label;
+        open.setSensitive(view.sensitive);
+    }
+
+    /**
+     * Opens the terminal on a device, once the menu has closed so that it is gone before the
+     * window opens. The list's section is not linked to the menu, so this closes it itself.
+     */
+    _openHtop(device) {
+        // The item of a device without details is hidden, but never trust that: no name that is not
+        // a valid SSH target reaches ssh.
+        if (!this._terminal.argv || !device?.watchable)
+            return;
+        const argv = [...this._terminal.argv, ...programArgv(device)];
+        // The time of the activation gives the terminal's window the focus.
+        const timestamp = global.get_current_time();
+        const watches = this._terminalWatches;
+        const menu = this._indicator.menu;
+        if (!menu.isOpen) {
+            this._spawnTerminal(argv, timestamp, watches);
+            return;
+        }
+        const id = menu.connect('open-state-changed', (_menu, open) => {
+            if (open)
+                return;
+            menu.disconnect(id);
+            // A disable before the menu closed opens nothing.
+            if (!watches.is_cancelled())
+                this._spawnTerminal(argv, timestamp, watches);
+        });
+        menu.close();
+    }
+
+    /**
+     * Spawns a terminal in the home directory, with the environment and the activation token of a
+     * Shell launch so that its window can take the focus, and watches its exit without blocking.
+     * Never killed: it stays open on disable. One that cannot start, or fails within a few seconds
+     * of its start (a launcher that found no terminal), is notified; a later exit is the window
+     * closing.
+     */
+    _spawnTerminal(argv, timestamp, watches) {
+        const title = 'Hostswatch: could not open a terminal';
+        let terminal;
+        const context = global.create_app_launch_context(timestamp, -1);
+        // The context's environment holds no token: what it hands out as the startup notification
+        // ID is the activation token, which a launch of an application sets in the child's
+        // environment as XDG_ACTIVATION_TOKEN, and as DESKTOP_STARTUP_ID for older toolkits.
+        const startupId = context.get_startup_notify_id(null, []);
+        try {
+            const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
+            launcher.set_cwd(GLib.get_home_dir());
+            launcher.set_environ(context.get_environment());
+            if (startupId) {
+                launcher.setenv('XDG_ACTIVATION_TOKEN', startupId, true);
+                launcher.setenv('DESKTOP_STARTUP_ID', startupId, true);
+            }
+            terminal = launcher.spawnv(argv);
+        } catch (error) {
+            if (startupId)
+                context.launch_failed(startupId);
+            Main.notifyError(title, error.message);
+            return;
+        }
+        const started = GLib.get_monotonic_time();
+        terminal.wait_check_async(watches, (_terminal, result) => {
+            try {
+                terminal.wait_check_finish(result);
+            } catch (error) {
+                // Cancelled by a disable: the terminal keeps running, unwatched.
+                if (watches.is_cancelled())
+                    return;
+                if (failedToOpen((GLib.get_monotonic_time() - started) / 1000))
+                    Main.notifyError(title, error.message);
+            }
+        });
     }
 
     _cpuText(sample, rates) {

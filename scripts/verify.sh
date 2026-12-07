@@ -25,6 +25,8 @@ begin() {
     for key in show-this-device memory-warning memory-critical pressure-warning pressure-critical pinned-devices; do
         gsettings reset "$HL_SCHEMA" "$key"
     done
+    gsettings reset "$HL_SCHEMA" terminal-command
+    terminals_set ptyxis
     gsettings set "$HL_SCHEMA" refresh-interval "${2:-60}"
     shell_eval "GLib.unsetenv('HOSTSWATCH_TIMEOUT_SECONDS'); 'ok'" >/dev/null
     menu_close_quiet
@@ -117,6 +119,23 @@ for text in 'this device' 'Memory' 'Swap' 'Pressure' 'CPU' 'Disk' 'I/O' 'Network
 done
 check "the menu lists /boot but not /home (same device as /)" \
     bash -c "grep -qF '|/boot|' <<<'$texts' && ! grep -qF '|/home|' <<<'$texts'"
+check "the disk gauges line up, and so do the right edges of their sizes" test "$(shell_eval "(() => {
+    const lines = $DETAILS.diskLines;
+    const x = a => Math.round(a.get_transformed_position()[0]);
+    const right = a => Math.round(a.get_transformed_position()[0] + a.get_transformed_size()[0]);
+    return lines.length >= 2 && new Set(lines.map(l => x(l.gauge.actor))).size === 1
+        && new Set(lines.map(l => right(l.sizeLabel))).size === 1
+        && lines.every(l => Math.round(l.sizeLabel.width) === Math.round(l.sizeLabel.get_preferred_width(-1)[1]));
+})()")" = true
+check "the values put each number in bold, and only the numbers" test "$(shell_eval "(() => {
+    const Pango = imports.gi.Pango;
+    const bold = l => l.clutter_text.get_layout().get_attributes().get_attributes()
+        .filter(a => a.as_int()?.value === Pango.Weight.BOLD) // attribute classes are not readable from GJS
+        // Pango indices count UTF-8 bytes, and the values hold '·'.
+        .map(a => new TextDecoder().decode(new TextEncoder().encode(l.text).slice(a.start_index, a.end_index)))
+        .join(',');
+    return [bold($DETAILS.memory.text), bold($DETAILS.cpu.text), bold($DETAILS.diskLines[0].sizeLabel)].join('|');
+})()")" = "13.4,32.0,42%|12%,0.80,0.60,0.50,8|412,952"
 pointer_park
 menu_shot "$SHOTS/menu-details.png"
 pointer_click "$ROW"
@@ -268,6 +287,66 @@ shell_eval "Main.extensionManager.enableExtension('$HL_UUID')" >/dev/null
 wait_state "s.sample !== null"
 check "the new instance shows its own sample" test "$(shell_eval "$CHIP.value.text")" = "42%"
 
+# --- This device without a fake: /proc read in the Shell --------------------------------------
+# The real reader reads this machine: the checks only look at the shape of its sample, print no
+# value, and take no screenshot.
+begin "This device: read from /proc and statfs, with no process" 2
+shell_eval "GLib.unsetenv('HOSTSWATCH_LOCAL_COMMAND'); 'ok'" >/dev/null
+ext_reload
+calls=$(fake_count local)
+wait_state "s.rates?.cpu !== null && s.rates?.cpu !== undefined" 20
+check "a sample with memory, CPUs, disks, network, and filesystems" test "$(shell_eval "(s => s.memory.total > 0
+    && s.memory.available > 0 && s.cpuCount > 0 && s.cpu !== null && s.load !== null && s.uptime > 0
+    && s.bootId !== null && s.disks !== null && s.network !== null
+    && s.filesystems?.length > 0 && s.filesystems.every(f => f.mount.startsWith('/') && f.size > 0))($LOCAL.sample)")" = true
+check "a second sample gave rates" test "$(shell_eval "$LOCAL.rates.netRx !== undefined")" = true
+spawned=0
+for _ in 1 2 3 4 5 6; do
+    pgrep -P "$HL_SHELL_PID" -f '@@boot_id' >/dev/null && spawned=1
+    sleep 0.5
+done
+check "no collection process was started" test "$spawned$(fake_count local)" = "0$calls"
+shell_eval "GLib.setenv('HOSTSWATCH_LOCAL_COMMAND', '$HOSTSWATCH_LOCAL_COMMAND', true); 'ok'" >/dev/null
+ext_reload
+
+begin "This device: its processes are read from /proc, only for a sample started with the menu open" 60
+shell_eval "GLib.unsetenv('HOSTSWATCH_LOCAL_COMMAND'); 'ok'" >/dev/null
+ext_reload
+calls=$(fake_count local)
+wait_state "s.sample !== null" 20
+# Like the checks above, these print no value: the names are the test host's real ones, so no
+# screenshot is taken either.
+check "a sample started while the menu was closed read no process" test "$(shell_eval "(s => s.sample.processesSkipped === true
+    && s.sample.processes === null)($LOCAL)")" = true
+menu_open
+shell_eval "$HL_EXT._expanded = 'local'; $HL_EXT._render(); 'ok'" >/dev/null
+check "its Processes line reads … until a sample started with the menu open ends" test "$(shell_eval "(l =>
+    l.length === 1 && l[0].name.text === '…')($DETAILS.processLines)")" = true
+gsettings set "$HL_SCHEMA" refresh-interval 2
+sleep 2.5
+menu_close
+menu_open
+wait_state "s.sample !== null && s.sample.processesSkipped !== true" 20
+sleep 0.5
+check "a sample started with the menu open read 3 processes, the largest first" test "$(shell_eval "(p => p.length === 3
+    && p.every(x => x.rss > 0 && x.pid > 0 && x.name.length > 0)
+    && p[0].rss >= p[1].rss && p[1].rss >= p[2].rss)($LOCAL.sample.processes)")" = true
+check "its details list the 3 processes, sizes in decreasing order" test "$(shell_eval "(l => l.length === 3
+    && l.every(x => x.name.text.length > 0 && /^[0-9]+$/.test(x.pid.text) && /%$/.test(x.size.text)))($DETAILS.processLines)
+    && $LOCAL.sample.processes.map(x => x.pid).join() === $DETAILS.processLines.map(x => x.pid.text).join()")" = true
+spawned=0
+for _ in 1 2 3 4 5 6; do
+    # The other devices answer over the fake ssh, whose command holds the script: only a `sh -c`
+    # of the script itself would be this device's.
+    pgrep -P "$HL_SHELL_PID" -f '^[^ ]*(sh|fake-collect) -c export LC_ALL=C' >/dev/null && spawned=1
+    pgrep -P "$HL_SHELL_PID" -x ps >/dev/null && spawned=1
+    sleep 0.5
+done
+check "no collection process was started for this device, the menu open or not" test "$spawned$(fake_count local)" = "0$calls"
+menu_close
+shell_eval "GLib.setenv('HOSTSWATCH_LOCAL_COMMAND', '$HOSTSWATCH_LOCAL_COMMAND', true); 'ok'" >/dev/null
+ext_reload
+
 # --- Preferences ------------------------------------------------------------------------------
 begin "Preferences: the window opens from the menu and shows every group"
 PREFS="global.display.list_all_windows().find(w => w.get_wm_class() === 'org.gnome.Shell.Extensions')"
@@ -321,7 +400,7 @@ for line in open(sys.argv[1]):
     if call["key"] == "nas":
         print(json.dumps(call["args"])); break
 ' "$HOSTSWATCH_FAKE_DIR/calls.log")
-check "ssh gets exactly the spec's options, the name, and the fixed command" python3 - "$args" <<'PY'
+check "ssh gets exactly the spec's options, the name, and the fixed stream command" python3 - "$args" <<'PY'
 import json, sys
 args = json.loads(sys.argv[1])
 want = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=5',
@@ -329,7 +408,8 @@ want = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliv
         '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no', '-o', 'UpdateHostKeys=no',
         '-o', 'ControlMaster=auto', '-o', 'CONTROLPATH', '-o', 'ControlPersist=120', 'nas']
 got = ['CONTROLPATH' if a.startswith('ControlPath=') and a.endswith('/hostswatch/%C') else a for a in args[:-1]]
-sys.exit(not (got == want and args[-1].startswith("exec sh -c '") and args[-1].endswith("'")))
+sys.exit(not (got == want and args[-1].startswith("exec sh -c 'while :; do\n")
+              and args[-1].endswith("\ndone' hostswatch 2")))
 PY
 check "no call for the phone, the offline device, or the invalid name" \
     test "$(fake_count pixel)$(fake_count old-laptop)$(fake_count 'my mac')" = 000
@@ -337,27 +417,59 @@ pointer_park
 menu_shot "$SHOTS/menu-devices.png"
 menu_close
 sleep 1
-before=$(fake_count nas)
+before=$(fake_samples nas)
 sleep 6
-check "an unpinned device is not sampled while the menu is closed" test "$(fake_count nas)" = "$before"
+check "an unpinned device is not sampled while the menu is closed" test "$(fake_samples nas)" = "$before"
 
 begin "Pinning: pin from the menu, the chip appears; unpin, it goes" 2
 gsettings reset "$HL_SCHEMA" pinned-devices
 ext_reload
 menu_open
 wait_for "$STATE('nDEV2').sample !== null" 20
-expand nDEV2
-check "the pin action reads Pin to top bar" test "$(shell_eval "$ENTRY('nDEV2').pin.label.text")" = "Pin to top bar"
-pointer_click "$ENTRY('nDEV2').pin"
+expand nDEV1
+PIN="$ENTRY('nDEV2').row.pinButton"
+pointer_park
+check "an unpinned row hides its pin" test "$(shell_eval "$PIN.opacity")" = 0
+check "and it does not react, so a tap there expands the row" test "$(shell_eval "$PIN.reactive")" = false
+pointer_move_to "$ENTRY('nDEV2').row.nameLabel"
+check "hovering the row shows its pin, dimmed" test "$(shell_eval "$PIN.opacity")" = 170
+menu_shot "$SHOTS/menu-pin-hover.png"
+pointer_click "$PIN"
 sleep 0.5
-check "pinning stores the device" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
-check "the menu stays open" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = true
+check "clicking the pin stores the device" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+check "the menu stays open, and the expanded row is still agent-01" \
+    test "$(shell_eval "$HL_EXT._indicator.menu.isOpen && $HL_EXT._expanded === 'nDEV1'")" = true
 check "a chip shows for it" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = true
-check "the action now reads Unpin from top bar" test "$(shell_eval "$ENTRY('nDEV2').pin.label.text")" = "Unpin from top bar"
-pointer_click "$ENTRY('nDEV2').pin"
+pointer_park
+check "a pinned row shows its pin at full opacity" test "$(shell_eval "$PIN.opacity")" = 255
+check "its accessible name is Unpin from top bar" \
+    test "$(shell_eval "$PIN.accessible_name")" = "Unpin from top bar"
+check "this device's row has no pin" test "$(shell_eval "$ENTRY('local').row.pinButton.visible")" = false
+pointer_click "$PIN"
 sleep 0.5
-check "unpinning removes it" test "$(pins_ids)" = "@a(ss) []"
-check "and its chip" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = false
+check "clicking it again unpins" test "$(pins_ids)" = "@a(ss) []"
+check "and removes its chip" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = false
+pointer_park
+shell_eval "$ENTRY('nDEV2').row.grab_key_focus(); 'ok'" >/dev/null
+sleep 0.2
+check "a focused row shows its pin" test "$(shell_eval "$PIN.opacity")" = 170
+shell_eval "(() => {
+    const keyboard = (global.stage.context?.get_backend?.() ?? Clutter.get_default_backend())
+        .get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+    const t = GLib.get_monotonic_time();
+    keyboard.notify_keyval(t, Clutter.KEY_p, Clutter.KeyState.PRESSED);
+    keyboard.notify_keyval(t + 2000, Clutter.KEY_p, Clutter.KeyState.RELEASED);
+    return 'ok';
+})()" >/dev/null
+sleep 0.5
+check "P on the focused row pins it" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+gsettings reset "$HL_SCHEMA" pinned-devices
+sleep 0.5
+expand nDEV5
+pointer_click "$ENTRY('nDEV5').row"
+sleep 0.3
+check "clicking an offline device's row changes nothing, even when it is the expanded one" \
+    test "$(shell_eval "$HL_EXT._expanded")" = nDEV5
 menu_close
 
 begin "Pinned chips: two pinned devices, one critical, sampled with the menu closed" 2
@@ -369,9 +481,9 @@ wait_for "$HL_EXT._chips.get('nDEV1')?.value.text === '95%' && $HL_EXT._chips.ge
 check "the chips are this device, then the pins in order" \
     test "$(shell_eval "$HL_EXT._chipBox.get_children().map(c => c.get_children()[1].text).join(',')")" = "atlas,agent-01,nas"
 check "agent-01 is critical" test "$(level_of "$HL_EXT._chips.get('nDEV1').actor")" = critical
-before=$(fake_count nas)
+before=$(fake_samples nas)
 sleep 5
-check "a pinned device is sampled with the menu closed" test "$(fake_count nas)" -gt "$before"
+check "a pinned device is sampled with the menu closed" test "$(fake_samples nas)" -gt "$before"
 panel_strip "$SHOTS/panel-pinned.png"
 pointer_click "$HL_EXT._chips.get('nDEV1').actor"
 wait_for "$HL_EXT._indicator.menu.isOpen"
@@ -467,10 +579,10 @@ ext_reload
 wait_for "$STATE('nDEV2').sample !== null" 20
 sleep 0.5
 menu_open
-expand nDEV3
-check "the pin action reads Top bar full" \
-    test "$(shell_eval "$ENTRY('nDEV3').pin.label.text")" = "Top bar full: unpin a device first"
-check "and is insensitive" test "$(shell_eval "$ENTRY('nDEV3').pin.reactive")" = false
+pointer_move_to "$ENTRY('nDEV3').row.nameLabel"
+check "with the top bar full, a hovered unpinned row shows no pin" \
+    test "$(shell_eval "$ENTRY('nDEV3').row.pinButton.opacity")" = 0
+check "and its pin does not react" test "$(shell_eval "$ENTRY('nDEV3').row.pinButton.reactive")" = false
 check "six chips are made" test "$(shell_eval "$HL_EXT._chipBox.get_n_children()")" = 6
 shown=$(shell_eval "$HL_EXT._chipBox.get_children().filter(c => c.visible).length")
 check "this device's chip shows first, then the pins in order, as a prefix ($shown shown)" \
@@ -484,6 +596,467 @@ pointer_park
 menu_shot "$SHOTS/menu-pins-full.png"
 menu_close
 panel_strip "$SHOTS/panel-pins-full.png"
+
+begin "Stream: one SSH process serves every sample of a device, and none is left after disable" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas')]"
+ext_reload
+wait_for "$STATE('nDEV2').rates?.cpu !== null && $STATE('nDEV2').rates?.cpu !== undefined" 20
+first=$(shell_eval "$STATE('nDEV2').updatedAt")
+before=$(fake_samples nas)
+sleep 4.5
+check "nas sampled again ($before, then $(fake_samples nas) samples)" test "$(fake_samples nas)" -ge $((before + 2))
+check "its values refreshed" test "$(shell_eval "$STATE('nDEV2').updatedAt > $first")" = true
+check "from one ssh process in all ($(fake_count nas) started)" test "$(fake_count nas)" = 1
+nas_children() {
+    pgrep -P "$HL_SHELL_PID" -f "/ssh .* nas exec sh" | wc -l
+}
+check "one ssh child of the shell for nas ($(nas_children))" test "$(nas_children)" = 1
+shell_eval "Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
+sleep 1
+check "no ssh child is left after disable" test "$(nas_children)" = 0
+shell_eval "Main.extensionManager.enableExtension('$HL_UUID')" >/dev/null
+wait_for "Main.extensionManager.lookup('$HL_UUID')?.state === 1"
+wait_for "$STATE('nDEV2').sample !== null" 20
+gsettings set "$HL_SCHEMA" pinned-devices "@a(ss) []"
+sleep 1
+check "a device no longer sampled has its ssh process killed" test "$(nas_children)" = 0
+
+# --- Top processes (MON2-P1) --------------------------------------------------------------------
+LINES="$ENTRY('local').details.processLines"
+# The text of a column of the Processes lines, comma separated.
+proc_col() {
+    shell_eval "$LINES.map(l => l.$1.text).join('|')"
+}
+# The bold parts of a label, as the details check above reads them.
+BOLD_JS="const Pango = imports.gi.Pango;
+    const bold = l => (l.clutter_text.get_layout().get_attributes()?.get_attributes() ?? [])
+        .filter(a => a.as_int()?.value === Pango.Weight.BOLD)
+        .map(a => new TextDecoder().decode(new TextEncoder().encode(l.text).slice(a.start_index, a.end_index)))
+        .join(',');"
+
+begin "Processes: this device's details list its top 3 in the script's order, numbers in bold" 2
+wait_state "s.sample !== null"
+menu_open
+expand local
+check "the names, in the order of the section" test "$(proc_col name)" = "firefox|Web Content|gnome-shell"
+check "the PIDs" test "$(proc_col pid)" = "4021|4388|1873"
+check "the sizes and the percents of MemTotal" test "$(proc_col size)" = "4.2 GiB · 13%|2.3 GiB · 7%|892 MiB · 3%"
+check "the caption sits on the first line" test "$(shell_eval "$LINES.map(l => l.caption.text).join('|')")" = "Processes||"
+check "the sizes share their right edge, the PIDs theirs, each label as wide as its text" test "$(shell_eval "(() => {
+    const right = a => Math.round(a.get_transformed_position()[0] + a.get_transformed_size()[0]);
+    const lines = $LINES;
+    return lines.length === 3 && new Set(lines.map(l => right(l.size))).size === 1
+        && new Set(lines.map(l => right(l.pid))).size === 1
+        && lines.every(l => Math.round(l.size.width) === Math.round(l.size.get_preferred_width(-1)[1]));
+})()")" = true
+check "only the numbers of the sizes are bold, not the names or the PIDs" test "$(shell_eval "(() => {
+    $BOLD_JS
+    return [...$LINES.map(l => bold(l.size)), $LINES.map(l => bold(l.name) + bold(l.pid)).join('')].join('|');
+})()")" = "4.2,13%|2.3,7%|892,3%|"
+check "the PIDs are dimmed" test "$(shell_eval "$LINES.every(l => l.pid.opacity === 170)")" = true
+pointer_park
+menu_shot "$SHOTS/menu-processes.png"
+menu_close
+
+begin "Processes: a name is plain text, never markup, and one past 24 characters is ellipsized" 2
+fake_values local '{"processes": ["900 12 <b>x</b>", "800 13 a&amp;b", "700 14 abcdefghijklmnopqrstuvwxyz"]}'
+ext_reload
+wait_state "s.sample !== null"
+menu_open
+expand local
+check "the markup of a name reads as written" test "$(proc_col name)" = "<b>x</b>|a&amp;b|abcdefghijklmnopqrstuvw…"
+check "no name is read as markup, and none is bold" test "$(shell_eval "(() => {
+    $BOLD_JS
+    return $LINES.every(l => !l.name.clutter_text.use_markup && bold(l.name) === '');
+})()")" = true
+menu_close
+
+begin "Processes: a line that does not read makes this device's Processes n/a, and its sample does not fail" 2
+fake_values local '{"processes": ["500 1 first", "12.3m 10 x", "100 11 y"]}'
+ext_reload
+wait_state "s.sample !== null"
+menu_open
+expand local
+check "the line reads Processes n/a" test "$(proc_col name)" = "n/a"
+check "the sample did not fail" test "$(shell_eval "$LOCAL.error === null && $LOCAL.sample.processes === null")" = true
+check "the other lines still show" test "$(shell_eval "$DETAILS.memory.text.text.length > 0")" = true
+menu_close
+
+begin "Processes: stale values keep their processes, at 60% opacity" 2
+wait_state "s.sample !== null"
+fake_set local.fail "1 oops"
+wait_state "s.stale"
+menu_open
+expand local
+check "the details are at 60% opacity with their 3 processes" test "$(shell_eval "$DETAILS.values.opacity === 153
+    && $DETAILS.processes.visible && $LINES.length === 3")" = true
+menu_close
+
+begin "Processes: a remote device lists its top 3 too, and reads n/a on a BusyBox line" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas')]"
+fake_values nas '{"memTotalGiB": 16}'
+ext_reload
+wait_for "$STATE('nDEV2').sample !== null" 20
+menu_open
+expand nDEV2
+NLINES="$ENTRY('nDEV2').details.processLines"
+check "its names, PIDs, and sizes (over its own 16 GiB)" test "$(shell_eval "$NLINES.map(l => [l.name.text, l.pid.text, l.size.text].join(' ')).join('|')")" = \
+    "firefox 4021 4.2 GiB · 26%|Web Content 4388 2.3 GiB · 14%|gnome-shell 1873 892 MiB · 5%"
+check "its sizes share their right edge" test "$(shell_eval "new Set($NLINES.map(l =>
+    Math.round(l.size.get_transformed_position()[0] + l.size.get_transformed_size()[0]))).size === 1")" = true
+menu_close
+fake_values nas '{"processes": ["12.3m 1 x"]}'
+ext_reload
+wait_for "$STATE('nDEV2').sample !== null" 20
+menu_open
+expand nDEV2
+check "a 12.3m line reads Processes n/a" test "$(shell_eval "$NLINES.map(l => l.name.text).join('|')")" = "n/a"
+check "and its sample did not fail" test "$(shell_eval "$STATE('nDEV2').error === null")" = true
+menu_close
+
+# --- Open htop (MON2-P2) ------------------------------------------------------------------------
+# The text of the fixed scripts, as the spec gives them: the arrays below are checked against it.
+HOLD_TEXT='"$@"; s=$?; [ "$s" -eq 0 ] || { printf '"'"'\n%s exited with %s. Press Enter to close.\n'"'"' "$1" "$s"; read -r _; }; exit 0'
+HTOP_TEXT='export LC_ALL=C; command -v htop >/dev/null 2>&1 && exec htop --sort-key PERCENT_MEM; top -o +%MEM 2>/dev/null || exec top'
+OPEN="$ENTRY('local').open"
+TERMLOG=$HOSTSWATCH_FAKE_DIR/terminal.log
+term_count() {
+    wc -l <"$TERMLOG" 2>/dev/null || echo 0
+}
+# Waits until the fake terminal has run $1 times in all.
+wait_terminal() {
+    local _
+    for _ in $(seq 100); do
+        [[ $(term_count) -ge $1 ]] && return 0
+        sleep 0.2
+    done
+    echo "Timed out waiting for terminal run $1"
+    HL_FAILURES=$((HL_FAILURES + 1))
+    return 1
+}
+# A field of the Nth run of the fake terminal, as a Python expression on its record `r`.
+term_get() {
+    python3 -c 'import json, sys
+r = json.loads(open(sys.argv[1]).read().splitlines()[int(sys.argv[2]) - 1])
+print(eval(sys.argv[3]))' "$TERMLOG" "$1" "$2"
+}
+# The arguments of the Nth run, and the same words as JSON.
+term_argv() {
+    term_get "$1" "json.dumps(r['argv'])"
+}
+json_args() {
+    python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@"
+}
+notices() {
+    shell_eval "Main.messageTray.getSources().flatMap(s => s.notifications).map(n => n.title + ': ' + n.body).join('|')"
+}
+clear_notices() {
+    shell_eval "Main.messageTray.getSources().forEach(s => s.destroy()); 'ok'" >/dev/null
+}
+# The program for this device and for agent-01, after the terminal's own arguments.
+LOCAL_PROGRAM=(sh -c "$HOLD_TEXT" hostswatch sh -c "$HTOP_TEXT")
+REMOTE_PROGRAM=(sh -c "$HOLD_TEXT" hostswatch ssh -t -o BatchMode=no -o ClearAllForwardings=yes -o ForwardAgent=no
+    -o ForwardX11=no -o PermitLocalCommand=no agent-01 "exec sh -c '$HTOP_TEXT'")
+# Opens the menu with a device expanded.
+open_expanded() {
+    menu_open
+    expand "$1"
+}
+
+begin "Open htop: the pointer closes the menu, then runs the terminal with the program for this device" 2
+wait_state "s.sample !== null"
+open_expanded local
+check "the item reads Open htop, sensitive, right below the details" test "$(shell_eval "(() => {
+    const children = $HL_EXT._list.box.get_children();
+    const item = $OPEN;
+    return [item.label.text, item.reactive, item.visible,
+        children.indexOf(item) === children.indexOf($DETAILS.item) + 1].join('|');
+})()")" = "Open htop|true|true|true"
+pointer_park
+menu_shot "$SHOTS/menu-htop.png"
+pointer_click "$OPEN"
+wait_terminal 1
+check "the item's label is its accessible label" test "$(shell_eval "$OPEN.label_actor === $OPEN.label")" = true
+check "the fake terminal ran once, the automatic ptyxis, with its arguments and the program" \
+    test "$(term_get 1 "r['name']"):$(term_argv 1)" = "ptyxis:$(json_args --new-window -- "${LOCAL_PROGRAM[@]}")"
+check "the menu was closed when it ran" test "$(term_get 1 "r['menuOpen']")" = False
+check "it ran in the home directory" test "$(term_get 1 "r['cwd']")" = "$HOME"
+check "with the activation token or startup ID of a Shell launch" test "$(term_get 1 "r['activation']")" = True
+check "the menu is closed" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = false
+check "nothing was notified" test "$(notices)" = ""
+
+begin "Open htop: the keyboard does the same, for another device" 2
+# A Linux device whose name is not a valid SSH target: only the name rule keeps it unwatched.
+fake_status "d['Peer']['k6']['OS'] = 'linux'"
+ext_reload
+menu_open
+expand nDEV1
+wait_for "$HL_EXT._sampler.state('nDEV1').sample !== null" 20
+shell_eval "$ENTRY('nDEV1').open.grab_key_focus(); 'ok'" >/dev/null
+sleep 0.3
+check "the item can take the key focus, and holds it" test "$(shell_eval "$ENTRY('nDEV1').open.can_focus && $ENTRY('nDEV1').open.has_key_focus()")" = true
+key_press Return
+wait_terminal 1
+check "the fake terminal ran with the ssh program for the device" \
+    test "$(term_argv 1)" = "$(json_args --new-window -- "${REMOTE_PROGRAM[@]}")"
+check "the menu was closed when it ran" test "$(term_get 1 "r['menuOpen']")" = False
+check "the menu is closed" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = false
+# A device that cannot be watched has no item; even if one were activated, no name that is not a
+# valid SSH target reaches ssh.
+check "the item of a device with no SSH name is hidden, and yet reactive" \
+    test "$(shell_eval "[$ENTRY('nDEV6').open.visible, $ENTRY('nDEV6').open.reactive].join('|')")" = "false|true"
+shell_eval "$ENTRY('nDEV6').open.activate(); 'ok'" >/dev/null
+sleep 1
+check "activating it anyway runs nothing" test "$(term_count)" = 1
+
+begin "Open htop: the terminal is spawned only once the menu has closed" 2
+wait_state "s.sample !== null"
+open_expanded local
+# A menu that refuses to close: the activation closes it, and nothing may run before it has.
+shell_eval "globalThis.__menuClose = $HL_EXT._indicator.menu.close; $HL_EXT._indicator.menu.close = () => {}; 'ok'" >/dev/null
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+sleep 1.5
+check "with the menu still open, no terminal has run" test "$(term_count)" = 0
+shell_eval "delete $HL_EXT._indicator.menu.close; $HL_EXT._indicator.menu.close(); 'ok'" >/dev/null
+wait_terminal 1
+check "once it closes, the terminal runs, with the menu closed" test "$(term_get 1 "r['menuOpen']")" = False
+
+begin "Open htop: an activation whose menu has not closed when the extension is disabled opens nothing" 2
+wait_state "s.sample !== null"
+open_expanded local
+shell_eval "$HL_EXT._indicator.menu.close = () => {}; 'ok'" >/dev/null
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+# The real close comes back: the shell closes the menu itself while it destroys it, which must not
+# open the terminal.
+shell_eval "delete $HL_EXT._indicator.menu.close; Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
+sleep 2
+check "no terminal ran" test "$(term_count)" = 0
+shell_eval "Main.extensionManager.enableExtension('$HL_UUID')" >/dev/null
+wait_for "Main.extensionManager.lookup('$HL_UUID')?.state === 1"
+
+begin "Open htop: a relative directory of the search path is made absolute" 2
+wait_state "s.sample !== null"
+shell_eval "GLib.setenv('HOSTSWATCH_TERMINAL_PATH', '$(python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$HOSTSWATCH_TERMINAL_PATH" "$(shell_eval "GLib.get_current_dir()")")', true); 'ok'" >/dev/null
+check "the search path is relative now" test "$(shell_eval "GLib.getenv('HOSTSWATCH_TERMINAL_PATH')[0] !== '/'")" = true
+ext_reload
+open_expanded local
+check "the terminal is found through the relative entry" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "true|Open htop"
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_terminal 1
+check "and it is run by its absolute path" test "$(term_get 1 "r['exe']")" = "$HOSTSWATCH_TERMINAL_PATH/ptyxis"
+shell_eval "GLib.setenv('HOSTSWATCH_TERMINAL_PATH', '$HOSTSWATCH_TERMINAL_PATH', true); 'ok'" >/dev/null
+
+begin "Open htop: the item shows while the first sample runs, after a failed first sample, and with stale values" 2
+fake_set local.sleep 4
+ext_reload
+open_expanded local
+check "while the first sample runs: the details read Sampling… and the item is there" test "$(shell_eval "[$DETAILS.sampling.visible, $OPEN.visible, $OPEN.reactive, $OPEN.label.text].join('|')")" = "true|true|true|Open htop"
+pointer_park
+menu_shot "$SHOTS/menu-htop-sampling.png"
+menu_close
+begin "Open htop: after a failed first sample"
+fake_set local.fail "2 sh: boom"
+ext_reload
+wait_state "s.error !== null"
+open_expanded local
+check "the error shows and the item is there" test "$(shell_eval "[$DETAILS.error.visible, $OPEN.visible, $OPEN.reactive, $OPEN.label.text].join('|')")" = "true|true|true|Open htop"
+pointer_park
+menu_shot "$SHOTS/menu-htop-failed.png"
+terminals_set ptyxis
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_terminal 1
+check "it still opens the terminal, where the error can be answered" test "$(term_get 1 "r['name']")" = ptyxis
+begin "Open htop: with stale values" 2
+wait_state "s.sample !== null"
+fake_set local.fail "1 oops"
+wait_state "s.stale"
+open_expanded local
+check "the stale details and the item are there" test "$(shell_eval "[$DETAILS.updated.visible, $OPEN.visible, $OPEN.reactive].join('|')")" = "true|true|true"
+pointer_park
+menu_shot "$SHOTS/menu-htop-stale.png"
+menu_close
+check "the item goes with the details when the device is collapsed" test "$(shell_eval "(() => {
+    $HL_EXT._expanded = null; $HL_EXT._render();
+    return [$DETAILS.item.visible, $OPEN.visible].join('|');
+})()")" = "false|false"
+
+begin "Open htop: the automatic choice follows the table's order"
+names=(xdg-terminal-exec ptyxis gnome-terminal kgx)
+args=("" "--new-window --" "--" "--")
+for i in 0 1 2 3; do
+    # Every terminal from this one on is installed: the first of the table wins.
+    terminals_set "${names[@]:i}"
+    open_expanded local
+    shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+    wait_terminal $((i + 1))
+    # shellcheck disable=SC2086
+    check "with ${names[i]} the first found, it runs with ${args[i]:-no argument} before the program" \
+        test "$(term_get $((i + 1)) "r['name']"):$(term_argv $((i + 1)))" = "${names[i]}:$(json_args ${args[i]} "${LOCAL_PROGRAM[@]}")"
+done
+
+begin "Open htop: a set Terminal command with quotes replaces the automatic choice"
+ln -sf "$HL_ROOT/scripts/fake-terminal" "$WORK/bin/kitty"
+gsettings set "$HL_SCHEMA" terminal-command "kitty --title 'two words' --"
+sleep 0.5
+open_expanded local
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_terminal 1
+check "the set command runs, split by GLib's shell parser, before the program" \
+    test "$(term_get 1 "r['name']"):$(term_argv 1)" = "kitty:$(json_args --title 'two words' -- "${LOCAL_PROGRAM[@]}")"
+check "and the automatic ptyxis did not" test "$(term_count)" = 1
+
+begin "Open htop: an unclosed quote counts as no terminal"
+gsettings set "$HL_SCHEMA" terminal-command "kitty --title 'x"
+sleep 0.5
+open_expanded local
+check "the item is insensitive and reads no terminal found" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "false|Open htop: no terminal found"
+pointer_park
+menu_shot "$SHOTS/menu-no-terminal.png"
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+sleep 1
+check "activating it runs nothing" test "$(term_count)" = 0
+check "the menu stays open" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = true
+menu_close
+
+begin "Open htop: a command that splits into nothing, and a search path with no terminal"
+gsettings set "$HL_SCHEMA" terminal-command "   "
+sleep 0.5
+open_expanded local
+check "a blank command is no terminal" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "false|Open htop: no terminal found"
+menu_close
+gsettings reset "$HL_SCHEMA" terminal-command
+terminals_set
+open_expanded local
+check "an empty search path finds none: the item is insensitive" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "false|Open htop: no terminal found"
+menu_close
+terminals_set kgx
+open_expanded local
+check "a terminal installed since is found when the menu opens" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "true|Open htop"
+menu_close
+
+begin "Open htop: a terminal that cannot start, or exits with 1 at once, is notified"
+clear_notices
+gsettings set "$HL_SCHEMA" terminal-command "nonesuch-terminal --"
+sleep 0.5
+open_expanded local
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_for "Main.messageTray.getSources().flatMap(s => s.notifications).length > 0" 10
+check "a missing program shows the notification with the error" \
+    grep -qE '^Hostswatch: could not open a terminal: .*nonesuch-terminal' <<<"$(notices)"
+clear_notices
+gsettings reset "$HL_SCHEMA" terminal-command
+fake_set terminal.exit 1
+sleep 0.5
+open_expanded local
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_for "Main.messageTray.getSources().flatMap(s => s.notifications).length > 0" 10
+check "a fake that exits with 1 at once shows the notification with the status" \
+    grep -qE '^Hostswatch: could not open a terminal: .*code 1' <<<"$(notices)"
+
+begin "Open htop: an exit with 1 after 6 seconds is the window closing, and exit 0 is quiet"
+clear_notices
+fake_set terminal.exit 1
+fake_set terminal.delay 6
+open_expanded local
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_terminal 1
+sleep 9
+check "a fake that exits with 1 after 6 s shows none" test "$(notices)" = ""
+fake_unset terminal.exit
+fake_unset terminal.delay
+open_expanded local
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+wait_terminal 2
+sleep 2
+check "a fake that exits with 0 shows none" test "$(notices)" = ""
+
+begin "Open htop: disabling the extension leaves the terminal running and notifies nothing"
+clear_notices
+fake_set terminal.hold 1
+for after in disable reload; do
+    rm -f "$HOSTSWATCH_FAKE_DIR/terminal.pid"
+    open_expanded local
+    shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+    for _ in $(seq 50); do
+        [[ -s $HOSTSWATCH_FAKE_DIR/terminal.pid ]] && break
+        sleep 0.2
+    done
+    pid=$(cat "$HOSTSWATCH_FAKE_DIR/terminal.pid")
+    if [[ $after == disable ]]; then
+        shell_eval "Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
+    else
+        ext_reload
+    fi
+    sleep 1
+    check "after $after, the terminal is still running" kill -0 "$pid"
+    kill -9 "$pid"
+    sleep 2
+    check "after $after, its death notifies nothing" test "$(notices)" = ""
+    [[ $after == disable ]] && { shell_eval "Main.extensionManager.enableExtension('$HL_UUID')" >/dev/null; wait_for "Main.extensionManager.lookup('$HL_UUID')?.state === 1"; }
+done
+
+# --- Preferences: the Terminal group ----------------------------------------------------------
+prefs_shot() {
+    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Screenshot \
+        --method org.gnome.Shell.Screenshot.ScreenshotWindow true false false "$1" >/dev/null
+}
+# The number of pixels that differ between two screenshots in the area $3 (WxH+X+Y).
+diff_pixels() {
+    magick "$1" "$2" -alpha off -crop "$3" +repage -compose difference -composite -threshold 0 -colorspace Gray \
+        -format '%[fx:round(mean*w*h)]' info:
+}
+# The number of pixels of a screenshot in the colour of an invalid entry.
+red_pixels() {
+    magick "$1" -alpha off -fuzz 12% -fill black +opaque '#ff7b63' -fill white -opaque '#ff7b63' -colorspace Gray \
+        -format '%[fx:round(mean*w*h)]' info:
+}
+
+begin "Preferences: the Terminal group shows the automatic choice and the error under an unclosed quote" 2
+gnome-extensions prefs "$HL_UUID" >/dev/null 2>&1 &
+wait_for "!!$PREFS" 90
+# Maximized, so the whole page shows without scrolling.
+shell_eval "$PREFS.maximize(); $PREFS.activate(global.get_current_time()); 'ok'" >/dev/null
+sleep 2
+prefs_shot "$SHOTS/prefs-terminal-auto.png"
+check "automatic with ptyxis found: no invalid entry" test "$(red_pixels "$SHOTS/prefs-terminal-auto.png")" = 0
+# The preferences window chooses again when the setting changes: make it change and change back.
+rechoose() {
+    gsettings set "$HL_SCHEMA" terminal-command "x"
+    sleep 0.5
+    gsettings reset "$HL_SCHEMA" terminal-command
+    sleep 1
+}
+terminals_set kgx
+rechoose
+prefs_shot "$SHOTS/prefs-terminal-kgx.png"
+# The Terminal group starts at about 650 px from the top of the maximized window.
+check "the page above the Terminal group does not change with the terminal found" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" 1280x640+0+0)" = 0
+check "the placeholder and the line under it follow the terminal found (kgx, not ptyxis)" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" 1280x1168+0+0)" -gt 100
+# The line under the field, where the command run, or the reason it is no terminal, is written.
+SUBTITLE=290x60+366+668
+check "the line under the field names the terminal found" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" $SUBTITLE)" -gt 100
+gsettings set "$HL_SCHEMA" terminal-command "kitty --title 'x"
+sleep 1
+prefs_shot "$SHOTS/prefs-terminal-bad.png"
+check "an unclosed quote marks the entry as invalid" test "$(red_pixels "$SHOTS/prefs-terminal-bad.png")" -gt 50
+gsettings set "$HL_SCHEMA" terminal-command "alacritty -e"
+sleep 1
+prefs_shot "$SHOTS/prefs-terminal-set.png"
+check "a command that splits is valid again" test "$(red_pixels "$SHOTS/prefs-terminal-set.png")" = 0
+check "and the line under the field changes from the error to the command run" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-bad.png" "$SHOTS/prefs-terminal-set.png" $SUBTITLE)" -gt 100
+terminals_set
+rechoose
+prefs_shot "$SHOTS/prefs-terminal-none.png"
+check "with no terminal found the placeholder and the line change" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-kgx.png" "$SHOTS/prefs-terminal-none.png" 1280x1168+0+0)" -gt 100
+check "the line under the field says that none was found" \
+    test "$(diff_pixels "$SHOTS/prefs-terminal-kgx.png" "$SHOTS/prefs-terminal-none.png" $SUBTITLE)" -gt 100
+shell_eval "$PREFS.delete(global.get_current_time()); 'ok'" >/dev/null
+sleep 1
 
 begin "Preferences: the pinned devices group lists the pins and unpins"
 gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nDEV2', 'nas')]"

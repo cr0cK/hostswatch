@@ -15,11 +15,18 @@ export const RETRY_SECONDS = 30;
  * - setTimer(milliseconds, callback) and clearTimer(id);
  * - now(): milliseconds;
  * - intervalSeconds(): the refresh interval, read at each scheduling;
- * - onChange(id): called after a device's state changed.
+ * - menuOpen(), optional: whether the menu is open now. A sample that read no process
+ *   (`sample.processesSkipped`) and ends without a failure while it is open is followed at once
+ *   by the next one, since the details wait for the processes (MON2, Top processes);
+ * - onChange(id): called after a device's state changed;
+ * - release(id), optional: called when a device stops being sampled, so what its samples keep
+ *   open between two of them (a stream) can go.
  */
 export class Sampler {
-    constructor({collect, setTimer, clearTimer, now, intervalSeconds, onChange}) {
+    constructor({collect, setTimer, clearTimer, now, intervalSeconds, onChange, release, menuOpen}) {
+        this._menuIsOpen = menuOpen ?? (() => false);
         this._collect = collect;
+        this._release = release ?? (() => {});
         this._setTimer = setTimer;
         this._clearTimer = clearTimer;
         this._now = now;
@@ -162,17 +169,18 @@ export class Sampler {
     _stop(id) {
         this._queue.delete(id);
         const device = this._devices.get(id);
-        if (!device)
-            return;
-        this._clearDeviceTimer(device);
-        if (device.handle) {
-            // A killed sample is not a failure: its reply is ignored.
-            device.sequence++;
-            const handle = device.handle;
-            device.handle = null;
-            this._running--;
-            handle.kill();
+        if (device) {
+            this._clearDeviceTimer(device);
+            if (device.handle) {
+                // A killed sample is not a failure: its reply is ignored.
+                device.sequence++;
+                const handle = device.handle;
+                device.handle = null;
+                this._running--;
+                handle.kill();
+            }
         }
+        this._release(id);
     }
 
     _pump() {
@@ -210,8 +218,13 @@ export class Sampler {
             } else {
                 device.error = reply.error;
             }
-            const delay = reply.sample ? this._intervalSeconds() : RETRY_SECONDS;
-            this._schedule(id, device, delay * 1000);
+            if (reply.sample?.processesSkipped && this._menuIsOpen()) {
+                // The menu opened while this sample ran without processes: the next is due now.
+                this._queue.add(id);
+            } else {
+                const delay = reply.sample ? this._intervalSeconds() : RETRY_SECONDS;
+                this._schedule(id, device, delay * 1000);
+            }
             this._onChange(id);
             this._pump();
         });

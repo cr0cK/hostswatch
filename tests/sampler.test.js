@@ -9,7 +9,10 @@ const SAMPLE = parseSample(readFileSync(new URL('./fixtures/sample.txt', import.
 
 /** A sampler on a fake clock, whose samples end when the test says so. */
 function harness({interval = 5} = {}) {
-    const h = {time: 0, timers: new Map(), nextTimer: 1, calls: [], pending: [], killed: [], interval};
+    let menuOpen = false;
+    const h = {
+        time: 0, timers: new Map(), nextTimer: 1, calls: [], pending: [], killed: [], released: [], interval,
+    };
     h.sampler = new Sampler({
         collect: id => {
             let resolve;
@@ -35,7 +38,10 @@ function harness({interval = 5} = {}) {
         now: () => h.time,
         intervalSeconds: () => h.interval,
         onChange: () => {},
+        release: id => h.released.push(id),
+        menuOpen: () => menuOpen,
     });
+    h.setMenu = open => (menuOpen = open);
     h.finish = async (id, reply = {sample: SAMPLE}) => {
         const call = h.pending.find(p => p.id === id);
         assert.ok(call, `no sample running for ${id}`);
@@ -234,4 +240,63 @@ test('rates come from two consecutive successful samples', async () => {
     next.network.eth0.rx += 5000;
     await h.finish('local', {sample: next});
     assert.equal(h.sampler.state('local').rates.netRx, 1000);
+});
+
+test('a device that stops being sampled is released, even between two samples', async () => {
+    const h = harness();
+    h.sampler.setTargets(['local', 'nas']);
+    await h.finish('nas');
+    h.sampler.setTargets(['local']);
+    assert.deepEqual(h.released, ['nas'], 'released while no sample of it ran');
+    h.sampler.forget('local');
+    assert.deepEqual(h.released, ['nas', 'local']);
+    h.sampler.setTargets(['local', 'nas']);
+    h.sampler.destroy();
+    assert.deepEqual(h.released.slice(2).sort(), ['local', 'nas']);
+});
+
+const SKIPPED = {...SAMPLE, processesSkipped: true};
+
+test('a sample that read no process and ends with the menu open is followed at once', async () => {
+    const h = harness();
+    h.sampler.setTargets(['local']);
+    h.setMenu(true);
+    await h.finish('local', {sample: SKIPPED});
+    assert.deepEqual(h.calls, ['local', 'local']);
+    await h.finish('local');
+    await h.advance(4.9);
+    assert.equal(h.calls.length, 2, 'the sample after it keeps the interval');
+    await h.advance(0.2);
+    assert.equal(h.calls.length, 3);
+});
+
+test('no follow-up after a failure, with the menu closed, or for a sample that read processes', async () => {
+    const h = harness();
+    h.sampler.setTargets(['a', 'b', 'c']);
+    h.setMenu(true);
+    await h.finish('a', {error: 'x'});
+    await h.finish('b', {sample: SAMPLE});
+    h.setMenu(false);
+    await h.finish('c', {sample: SKIPPED});
+    assert.equal(h.calls.length, 3);
+    await h.advance(4.9);
+    assert.equal(h.calls.length, 3);
+    await h.advance(0.2);
+    assert.deepEqual(h.calls.slice(3).sort(), ['b', 'c']);
+    await h.advance(25);
+    assert.deepEqual(h.calls.slice(5), ['a']);
+});
+
+test('a follow-up waits for a free place under the cap, behind what is queued', async () => {
+    const h = harness();
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    h.sampler.setTargets(ids);
+    assert.deepEqual(h.calls, ['a', 'b', 'c', 'd']);
+    h.setMenu(true);
+    await h.finish('a', {sample: SKIPPED});
+    assert.deepEqual(h.calls, ['a', 'b', 'c', 'd', 'e'], 'e was queued before the follow-up of a');
+    assert.equal(h.pending.length, 4);
+    await h.finish('b');
+    assert.deepEqual(h.calls.slice(5), ['a']);
+    assert.equal(h.pending.length, 4);
 });

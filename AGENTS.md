@@ -15,18 +15,25 @@ new `src/*.js` and `src/*.svg` files on its own.
 | `src/extension.js` | Panel button, chips, menu, details; renders the sampler's state |
 | `src/prefs.js` | Adwaita preferences window; every change applies at once |
 | `src/sampler.js` | When each device is sampled, its last values and rates (pure; command, timers, clock injected) |
-| `src/runner.js` | `Gio.Subprocess` runner: argument arrays, a time limit that settles at once, kill on destroy |
+| `src/runner.js` | `Gio.Subprocess` runner: argument arrays, a time limit that settles at once, kill on destroy; `stream()` for the long-lived SSH streams |
+| `src/stream.js` | The other devices' streams: `STREAM_SCRIPT` in a loop over one SSH process, split into `@@end` blocks (pure) |
+| `src/local.js` | This device's sample read inside the Shell, from `/proc` and asynchronous `statfs`, with no process |
+| `src/inflight.js` | Calls that can block for good, kept to one at a time per key (pure) |
 | `src/parse.js` | The collection script and the parser of its output (pure) |
 | `src/metrics.js` | Memory and swap used, rates between two samples (pure) |
 | `src/levels.js` | The memory level from memory used and pressure (pure) |
 | `src/format.js` | Sizes, rates, percents, relative times (pure) |
 | `src/errors.js` | The error text table (pure) |
+| `src/views.js` | A chip's view as plain values, so a render touches an actor only when it changed (pure) |
+| `src/terminal.js` | Open htop: the fixed `HOLD_SCRIPT` and `HTOP_SCRIPT`, the terminal choice, the program's argument array (pure; search path, executable test, and shell-line parser injected) |
+| `src/terminal-env.js` | The host side of that choice (`HOSTSWATCH_TERMINAL_PATH`, `GLib.shell_parse_argv`), shared by the extension and its preferences |
 | `src/devices.js` | The device list from `tailscale status --json`, names, SSH targets, menu order, pins (pure) |
 | `src/stylesheet-dark.css`, `src/stylesheet-light.css` | Chip and menu colours; the Shell loads the one for its style, so each is complete |
 | `src/schemas/` | GSettings schema; settings live under `org.gnome.shell.extensions.hostswatch` |
 | `tests/` | `node --test` suites for the pure modules; `tests/fixtures/` holds fictional `/proc` output |
 | `docs/specs/` | Product contracts and their delivery process; `docs/specs/README.md` holds the project settings |
 | `scripts/fake-collect` | Stand-in for `sh` and `ssh`, answering synthetic samples per target (see its header) |
+| `scripts/fake-terminal` | Stand-in for a terminal, linked under the terminals' names in `HOSTSWATCH_TERMINAL_PATH`; records its call (see its header) |
 | `scripts/fake-tailscale` | Stand-in for `tailscale status --json`, from `tests/fixtures/status.json` |
 | `scripts/verify.sh` | Headless GNOME Shell scenarios against the fake; prints PASS or FAIL per check |
 | `scripts/screenshots.sh` | Regenerates `docs/screenshots/` from the fake |
@@ -77,6 +84,11 @@ every user-visible behavior you add, and look at the screenshots. The recipe, if
   packs and boots a new one each run); disabling and re-enabling keeps running the old code.
 - `Clutter.get_default_backend()` is gone from Shell 51: the virtual pointer comes from
   `global.stage.context.get_backend().get_default_seat()` (`pointer_create`).
+- `HOSTSWATCH_TERMINAL_PATH` replaces `PATH` for the automatic terminal choice, in the Shell and in
+  the preferences window alike: `headless.sh` exports it before the session starts, set to a
+  directory of fake terminals (`terminals_set` changes them), so no terminal of the host is seen.
+- Keys come from the virtual keyboard of `key_press`; the first event of a new virtual device is
+  lost, so `keyboard_create` sends one that does nothing.
 - Look at the screenshots, and grep the shell log for `JS ERROR` and `JS WARNING`.
 
 `scripts/sandbox.sh` uses the mutter devkit instead. Do not pass `--virtual-monitor` there: the
@@ -114,13 +126,21 @@ devkit shows its own monitor, and the panel would land on an invisible one.
   `not a subclass of GObject_Boxed`, since `size` is `Clutter.Actor:size`.
 - A menu rule of the stylesheet that matches a gauge class shared with the top bar also recolours
   the chip: scope menu rules to `.hostswatch-mini-gauge` and `.hostswatch-details-gauge`.
+- `global.create_app_launch_context(...).get_environment()` holds no activation token: the id of
+  `get_startup_notify_id(null, [])` is the token, and a launch of an application sets it as
+  `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID` in the child, so a `Gio.SubprocessLauncher` sets
+  them itself.
 - `PopupMenu.open()` and `close()` take a parameters object from Shell 51 and a boolean before:
   call them without arguments.
 
 ## Sampling
 
-- Every command is an argument array through `CommandRunner.start(argv, timeoutSeconds)`. The
-  only shell strings are the fixed `COLLECT_SCRIPT` and its SSH wrapper.
+- Every command is an argument array through `CommandRunner.start(argv, timeoutSeconds)` or
+  `CommandRunner.stream()`. The only shell strings are the fixed `COLLECT_SCRIPT`, its loop
+  `STREAM_SCRIPT`, and their SSH wrapper, whose one argument is the refresh interval.
+- In steady state sampling starts no process: this device is read by `src/local.js`, and each
+  other device's samples are the blocks of its stream, reopened after a failure, an interval or
+  name change, and killed when the device stops being sampled.
 - A sample's time limit settles its result at once and cancels its reads: a child the command
   left behind can hold the pipes open past the process's exit.
 - The sampler owns scheduling: one sample per device, four in all, the next one an interval after

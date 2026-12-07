@@ -2,6 +2,74 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 const OVERRIDE_VARIABLE = 'HOSTSWATCH_TIMEOUT_SECONDS';
+const CHUNK_BYTES = 65536;
+// The bytes of stderr a stream keeps, from its end: enough for the error texts, which read its
+// last line.
+const STDERR_KEEP = 4096;
+
+const MAX_PENDING_BYTES = 64 * 1024;
+
+/** Concatenates two byte arrays. */
+function concat(a, b) {
+    const all = new Uint8Array(a.length + b.length);
+    all.set(a);
+    all.set(b, a.length);
+    return all;
+}
+
+/**
+ * Decodes UTF-8 chunks into text that ends at a line end, keeping the rest for the next chunk,
+ * so a character split across two chunks is decoded whole: GJS's TextDecoder has no `stream`
+ * option. A newline byte is never part of a multibyte character.
+ */
+function lineDecoder() {
+    const decoder = new TextDecoder();
+    let pending = new Uint8Array(0);
+    return bytes => {
+        const all = concat(pending, bytes);
+        let end = all.lastIndexOf(10) + 1;
+        // A line longer than any of the script's is passed on unfinished, so its bytes are not
+        // copied again at each chunk; the block splitter drops it.
+        if (all.length - end > MAX_PENDING_BYTES)
+            end = all.length;
+        pending = all.slice(end);
+        return decoder.decode(all.subarray(0, end));
+    };
+}
+
+/** Closes a pipe that has no read pending, so its descriptor does not wait for the GC. */
+function closePipe(pipe) {
+    try {
+        pipe.close(null);
+    } catch {
+        // Already closed.
+    }
+}
+
+/**
+ * Reads a pipe chunk by chunk until its end, without blocking: onChunk(bytes) for each chunk,
+ * then onEnd(), unless the read is cancelled. The pipe is closed once its reads are over.
+ */
+function readChunks(pipe, cancellable, onChunk, onEnd) {
+    pipe.read_bytes_async(CHUNK_BYTES, GLib.PRIORITY_DEFAULT, cancellable, (_pipe, asyncResult) => {
+        let bytes;
+        try {
+            bytes = pipe.read_bytes_finish(asyncResult);
+        } catch (error) {
+            closePipe(pipe);
+            if (!error.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                onEnd();
+            return;
+        }
+        if (bytes.get_size() === 0) {
+            closePipe(pipe);
+            onEnd();
+            return;
+        }
+        onChunk(bytes.toArray());
+        readChunks(pipe, cancellable, onChunk, onEnd);
+    });
+}
 
 /**
  * Runs commands without a shell, each with its own time limit, and kills every one still running
@@ -20,6 +88,12 @@ export class CommandRunner {
         this._destroyed = false;
         const override = Number(GLib.getenv(OVERRIDE_VARIABLE));
         this._override = Number.isFinite(override) && override > 0 ? override : null;
+        this._streams = new Set();
+    }
+
+    /** A time limit in seconds, or its replacement by HOSTSWATCH_TIMEOUT_SECONDS. */
+    timeLimit(seconds) {
+        return this._override ?? seconds;
     }
 
     /** The absolute path of a program on PATH, or null. */
@@ -67,7 +141,7 @@ export class CommandRunner {
             };
         });
 
-        const limitMs = Math.round((this._override ?? timeoutSeconds) * 1000);
+        const limitMs = Math.round(this.timeLimit(timeoutSeconds) * 1000);
         call.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, limitMs, () => {
             call.timeoutId = 0;
             result.timedOut = true;
@@ -106,10 +180,78 @@ export class CommandRunner {
         call.settle();
     }
 
+    /**
+     * Runs a command that keeps running, and reads its output as it comes: onText(text) for
+     * each chunk of stdout, then onEnd({missing, spawnError, exitCode, stderr}) once, when the
+     * process has exited and closed its pipes, or could not start. It has no time limit: the
+     * caller kills it with the returned kill(), after which onEnd is never called.
+     */
+    stream(argv, onText, onEnd) {
+        const info = {missing: false, spawnError: null, exitCode: -1, stderr: ''};
+        const idle = {kill() {}};
+        if (this._destroyed)
+            return idle;
+        if (!argv[0]) {
+            onEnd({...info, missing: true});
+            return idle;
+        }
+        const launcher = new Gio.SubprocessLauncher({
+            flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE |
+                Gio.SubprocessFlags.STDERR_PIPE,
+        });
+        let process;
+        try {
+            process = launcher.spawnv(argv);
+        } catch (error) {
+            const missing = error.matches?.(GLib.SpawnError, GLib.SpawnError.NOENT) ?? false;
+            onEnd({...info, missing, spawnError: missing ? null : error.message});
+            return idle;
+        }
+        // An empty stdin, as start() gives: ssh then sees end of input.
+        process.get_stdin_pipe().close(null);
+
+        const cancellable = new Gio.Cancellable();
+        const call = {
+            kill: () => {
+                if (!this._streams.delete(call))
+                    return;
+                process.force_exit();
+                cancellable.cancel();
+            },
+        };
+        this._streams.add(call);
+        // The end needs stdout and stderr closed, and the exit status.
+        let waiting = 3;
+        let stderr = new Uint8Array(0);
+        const done = () => {
+            if (--waiting > 0 || !this._streams.delete(call))
+                return;
+            info.stderr = new TextDecoder().decode(stderr);
+            onEnd(info);
+        };
+        const decode = lineDecoder();
+        readChunks(process.get_stdout_pipe(), cancellable, bytes => onText(decode(bytes)), done);
+        readChunks(process.get_stderr_pipe(), cancellable, bytes => {
+            stderr = concat(stderr, bytes).slice(-STDERR_KEEP);
+        }, done);
+        process.wait_async(cancellable, (_process, asyncResult) => {
+            try {
+                process.wait_finish(asyncResult);
+            } catch {
+                return; // cancelled: killed
+            }
+            info.exitCode = process.get_if_exited() ? process.get_exit_status() : -1;
+            done();
+        });
+        return {kill: call.kill};
+    }
+
     /** Kills every running command; their results are settled, and callers ignore them. */
     destroy() {
         this._destroyed = true;
         for (const call of [...this._calls])
             this._end(call);
+        for (const call of [...this._streams])
+            call.kill();
     }
 }

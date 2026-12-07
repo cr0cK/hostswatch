@@ -3,22 +3,28 @@
 
 Called in place of `sh` (HOSTSWATCH_LOCAL_COMMAND) as `fake-collect -c <script>`, it answers for
 the target `local`. Called as `ssh <options> <name> <command>` (when linked as `ssh`), it answers
-for the target <name>. It never runs the script: it prints a synthetic sample built from
-$HOSTSWATCH_FAKE_DIR/<target>.json, whose counters grow on each call so rates read as set.
+for the target <name>; when the command is the stream wrapper (`exec sh -c '<loop>' hostswatch
+<interval>`), it keeps answering, a sample every <interval> seconds, as the loop does. It never
+runs the script: it prints a synthetic sample built from $HOSTSWATCH_FAKE_DIR/<target>.json, whose
+counters grow on each sample so rates read as set. The control files are read again before each
+sample of a stream, so a scenario can make a running stream sleep, fail, or print bad output.
 
 Files in $HOSTSWATCH_FAKE_DIR, all optional:
-  <target>.json   the device's values; keys and defaults are in DEFAULTS below
+  <target>.json   the device's values; keys and defaults are in DEFAULTS below. `processes` holds
+                  the raw lines of the `ps` section, printed as they are, so a BusyBox-style
+                  `12.3m` or a non-ASCII name goes through the real parser
   <target>.sleep  seconds to sleep before answering
   <target>.fail   "<exit code> <stderr text>": print the text on stderr and exit with the code
   <target>.hold   when present, leave a background child holding stdout open for 60 s
                   (its pid goes in <target>.holder, so a test can kill only that one)
   <target>.bad    when present, print output that is not a sample
-  calls.log       one JSON line per call: {"key": <target>, "args": [...]}
-  <target>.state  the call count, kept by the fake
+  calls.log       one JSON line per call (a process started): {"key": <target>, "args": [...]}
+  <target>.state  the count of samples printed, kept by the fake
 """
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -45,6 +51,12 @@ DEFAULTS = {
         ['/dev/nvme0n1p3', '/home', 952, 412],
         ['/dev/nvme0n1p2', '/boot', 1, 0.3],
     ],
+    # The lines of `ps -eo rss=,pid=,comm=`, largest first, as the collection script prints them.
+    'processes': [
+        '4403200  4021 firefox',
+        '2411520  4388 Web Content',
+        ' 913408  1873 gnome-shell',
+    ],
 }
 
 
@@ -61,6 +73,21 @@ def main():
     with open(os.path.join(directory, 'calls.log'), 'a') as log:
         log.write(json.dumps({'key': target, 'args': args}) + '\n')
 
+    command = args[-1] if args else ''
+    if target != 'local' and command.startswith("exec sh -c 'while :; do"):
+        # The stream wrapper ends with the interval, the loop's $1.
+        interval = float(command.rsplit(' ', 1)[-1])
+        # Killed, the reader closes the pipe: end quietly, as the loop does on SIGPIPE.
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        while True:
+            answer(path, target)
+            sys.stdout.flush()
+            time.sleep(interval)
+    answer(path, target)
+
+
+def answer(path, target):
+    """Prints one sample for the target, or fails as its control files say."""
     if os.path.exists(path('.sleep')):
         time.sleep(float(open(path('.sleep')).read().strip() or 0))
     if os.path.exists(path('.hold')):
@@ -128,6 +155,7 @@ def sample(v, n):
         used_k = int(used * GIB / 1024)
         lines.append('%s btrfs %d %d %d %d%% %s' % (device, size_k, used_k, size_k - used_k,
                                               used_k * 100 // max(1, size_k), mount))
+    lines += ['@@ps'] + list(v['processes'])
     lines += ['@@end']
     return '\n'.join(lines) + '\n'
 
