@@ -264,11 +264,11 @@ test('a name with spaces is kept, a byte above 127 turns into ?, and the kernel 
     const top = new TopProcesses();
     top.add(1, status('Web Content', 30));
     // `é` is 2 bytes in UTF-8, and a lone 0xff is invalid UTF-8.
-    top.add(2, Uint8Array.from([...new TextEncoder().encode('Name:\tcaf'), 0xc3, 0xa9, 0xff, 0x0a,
+    top.add(2, Uint8Array.from([...new TextEncoder().encode('Name:\tzeta'), 0xc3, 0xa9, 0xff, 0x0a,
         ...new TextEncoder().encode('VmRSS:\t20 kB\n')]));
     top.add(3, status('a\\nb', 10));
     top.add(4, status('c\\\\d', 9));
-    assert.deepEqual(top.lines(), ['30 1 Web Content', '20 2 caf???', '10 3 a\\nb']);
+    assert.deepEqual(top.lines(), ['30 1 Web Content', '20 2 zeta???', '10 3 a\\nb']);
     const more = new TopProcesses();
     more.add(4, status('c\\\\d', 9));
     assert.deepEqual(more.lines(), ['9 4 c\\\\d']);

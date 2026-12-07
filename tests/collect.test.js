@@ -59,7 +59,7 @@ test('a process renamed with a byte above 127 still reads, its name turned into 
         'n = (int(sys.argv[1]) // 1024 + 100) * 1024 * 1024',
         'b = bytearray(n)',
         'for i in range(0, n, 4096): b[i] = 1',
-        'open("/proc/self/comm", "wb").write(b"caf\\xc3\\xa9\\xff x")',
+        'open("/proc/self/comm", "wb").write(b"zeta\\xc3\\xa9\\xff x")',
         'print("ready", flush=True)',
         'time.sleep(60)',
     ].join('\n');
@@ -73,7 +73,7 @@ test('a process renamed with a byte above 127 still reads, its name turned into 
         assert.ok(samples.length >= 2, `two samples in a row (${samples.length})`);
         for (const sample of samples) {
             assert.ok(sample);
-            assert.ok(sample.processes.some(({pid, name}) => pid === child.pid && name === 'caf??? x'));
+            assert.ok(sample.processes.some(({pid, name}) => pid === child.pid && name === 'zeta??? x'));
         }
     } finally {
         child.kill();
