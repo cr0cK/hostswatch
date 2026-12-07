@@ -51,14 +51,27 @@ function harness() {
     return h;
 }
 
-test('the splitter drops output that never ends a block, so it stays bounded', () => {
+test('the splitter drops a block that grows too long, up to its @@end, and stays bounded', () => {
     const splitter = new BlockSplitter();
-    for (let i = 0; i < 10000; i++)
-        assert.deepEqual(splitter.push('log line\n'), []);
-    assert.ok(splitter._lines.length <= 4096);
-    splitter.push('x'.repeat(100 * 1024));
-    assert.equal(splitter._partial, '');
-    assert.deepEqual(splitter.push('\n@@meminfo\nMemTotal: 1 kB\n@@end\n').map(b => b.endsWith('@@end\n')), [true]);
+    const line = `${'x'.repeat(1000)}\n`;
+    for (let i = 0; i < 2000; i++)
+        assert.deepEqual(splitter.push(line), []);
+    assert.ok(splitter._size <= 1024 * 1024);
+    // The end of the dropped block is not a block, and the next one reads whole.
+    assert.deepEqual(splitter.push('@@meminfo\nMemTotal: 1 kB\n@@end\n'), []);
+    assert.deepEqual(splitter.push('@@meminfo\nMemTotal: 2 kB\n@@end\n'), ['@@meminfo\nMemTotal: 2 kB\n@@end\n']);
+});
+
+test('a line that never ends is dropped with its block, and its @@end suffix ends no block', () => {
+    const splitter = new BlockSplitter();
+    splitter.push('@@meminfo\nMemTotal: 1 kB\nMemAvailable: 1 kB\n');
+    for (let i = 0; i < 20; i++)
+        splitter.push('y'.repeat(64 * 1024));
+    assert.ok(splitter._dropping && splitter._partial.length <= 1024 * 1024);
+    // The suffix ends the long line, not a block; the next @@end line ends the dropped block.
+    assert.deepEqual(splitter.push('@@end\n'), []);
+    assert.deepEqual(splitter.push('@@end\n'), []);
+    assert.deepEqual(splitter.push('@@a\n@@end\n'), ['@@a\n@@end\n']);
 });
 
 test('one process serves sample after sample', async () => {

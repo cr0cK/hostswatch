@@ -485,7 +485,7 @@ export default class HostswatchExtension extends Extension {
                 const sample = toSample(reply.text, device.name, true);
                 // A failed sample closes its stream, so the retry opens a new one (MON, Sampling).
                 if (sample.error)
-                    this._streams.close(device.id);
+                    handle.kill();
                 return sample;
             }
             const failure = reply.timedOut ? reply : reply.end;

@@ -27,9 +27,12 @@ function lineDecoder() {
     let pending = new Uint8Array(0);
     return bytes => {
         const all = concat(pending, bytes);
-        const end = all.lastIndexOf(10) + 1;
-        // A line longer than any of the script's is dropped, so its bytes are not copied forever.
-        pending = all.length - end > MAX_PENDING_BYTES ? new Uint8Array(0) : all.slice(end);
+        let end = all.lastIndexOf(10) + 1;
+        // A line longer than any of the script's is passed on unfinished, so its bytes are not
+        // copied again at each chunk; the block splitter drops it.
+        if (all.length - end > MAX_PENDING_BYTES)
+            end = all.length;
+        pending = all.slice(end);
         return decoder.decode(all.subarray(0, end));
     };
 }
