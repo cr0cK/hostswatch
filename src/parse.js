@@ -265,7 +265,12 @@ export function dfSection(filesystems) {
     return [DF_HEADER, ...rows].join('\n');
 }
 
-const PRINTABLE = /[^\x20-\x7e]/g;
+const NAME_PREFIX = Array.from('Name:\t', c => c.charCodeAt(0));
+const RSS_PREFIX = Array.from('VmRSS:', c => c.charCodeAt(0));
+
+function startsWith(bytes, start, prefix) {
+    return prefix.every((byte, i) => bytes[start + i] === byte);
+}
 
 /** The largest `ps` lines first: by size, then by the line itself, as `sort -rn` in the C locale. */
 function beforeLine(a, b) {
@@ -284,21 +289,41 @@ export class TopProcesses {
 
     /** Adds a process from the bytes of its `status` file; false when it has no VmRSS or Name. */
     add(pid, bytes) {
-        let text = '';
-        for (const byte of bytes)
-            text += String.fromCharCode(byte);
-        // The kernel writes the Name first, `\n` and `\\` escaped, to the end of its line. Whatever is
-        // not printable ASCII (the bytes of a UTF-8 name too) becomes `?`, as `tr` does for `ps`.
-        const name = /^Name:\t([^\n]*)/m.exec(text)?.[1];
-        const rss = /^VmRSS:\s*(\d+)/m.exec(text)?.[1];
+        // The kernel writes the Name line first, `\n` and `\\` escaped, to the end of its line.
+        // Only the two lines that count are read, byte by byte: no string is built for the rest.
+        let name;
+        let rss;
+        for (let start = 0; start < bytes.length && (name === undefined || rss === undefined);) {
+            let end = bytes.indexOf(0x0a, start);
+            if (end < 0)
+                end = bytes.length;
+            if (name === undefined && startsWith(bytes, start, NAME_PREFIX)) {
+                // Whatever is not printable ASCII (the bytes of a UTF-8 name too) becomes `?`,
+                // as `tr` does for `ps`.
+                name = '';
+                for (let i = start + NAME_PREFIX.length; i < end; i++)
+                    name += bytes[i] >= 0x20 && bytes[i] <= 0x7e ? String.fromCharCode(bytes[i]) : '?';
+            } else if (rss === undefined && startsWith(bytes, start, RSS_PREFIX)) {
+                let value = 0;
+                let digits = 0;
+                let i = start + RSS_PREFIX.length;
+                while (i < end && (bytes[i] === 0x20 || bytes[i] === 0x09))
+                    i++;
+                for (; i < end && bytes[i] >= 0x30 && bytes[i] <= 0x39; i++, digits++)
+                    value = value * 10 + bytes[i] - 0x30;
+                if (digits)
+                    rss = value;
+            }
+            start = end + 1;
+        }
         if (name === undefined || rss === undefined)
             return false;
-        const entry = {rss: Number(rss), line: null};
+        const entry = {rss, line: null};
         const top = this._top;
         const last = top[MAX_PROCESSES - 1];
         if (last && entry.rss < last.rss)
             return true;
-        entry.line = `${entry.rss} ${pid} ${name.replace(PRINTABLE, '?')}`;
+        entry.line = `${rss} ${pid} ${name}`;
         top.push(entry);
         top.sort(beforeLine);
         top.length = Math.min(top.length, MAX_PROCESSES);

@@ -337,6 +337,7 @@ for _ in 1 2 3 4 5 6; do
     # The other devices answer over the fake ssh, whose command holds the script: only a `sh -c`
     # of the script itself would be this device's.
     pgrep -P "$HL_SHELL_PID" -f '^[^ ]*(sh|fake-collect) -c export LC_ALL=C' >/dev/null && spawned=1
+    pgrep -P "$HL_SHELL_PID" -x ps >/dev/null && spawned=1
     sleep 0.5
 done
 check "no collection process was started for this device, the menu open or not" test "$spawned$(fake_count local)" = "0$calls"

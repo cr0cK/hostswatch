@@ -89,8 +89,11 @@ function listProc(cancellable, onNames, onEnd) {
         });
 }
 
-/** The bytes of a file, or null when it cannot be read. */
+/** The bytes of a file, or null when it cannot be read; nothing once the read was cancelled. */
 function readBytes(path, cancellable, callback) {
+    // A read that was cancelled has no one waiting: the reads still queued are not started.
+    if (cancellable.is_cancelled())
+        return;
     Gio.File.new_for_path(path).load_contents_async(cancellable, (file, asyncResult) => {
         try {
             callback(file.load_contents_finish(asyncResult)[1]);
