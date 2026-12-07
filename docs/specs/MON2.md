@@ -126,9 +126,9 @@ and moves, hides, and goes with them.
 
 - A **Terminal command** that is set is split like a shell command line
   (`GLib.shell_parse_argv`), and the program is appended to it: `kitty --`, `alacritty -e`,
-  `wezterm start --`. One that does not split, such as an unclosed quote, or splits into
-  nothing, such as one made of spaces only, counts as no terminal: only the empty string is
-  automatic.
+  `wezterm start --`. One that does not split (an unclosed quote, or spaces only), splits into
+  nothing, or whose first word is empty (`'' --`) counts as no terminal: only the empty setting
+  is automatic.
 - With no terminal (automatic finds none, or the command does not split), the item is
   insensitive and reads `Open htop: no terminal found`. Preferences says why under the field.
 - The terminal is spawned as an argument array through `Gio.Subprocess`, the terminal's
@@ -143,10 +143,10 @@ and moves, hides, and goes with them.
 - Each activation spawns its own terminal command, in the home directory
   (`Gio.SubprocessLauncher.set_cwd`), with the environment of a Shell launch context
   (`global.create_app_launch_context(timestamp, -1).get_environment()`, set with
-  `set_environ`). That environment holds no activation token: the id that
-  `get_startup_notify_id(null, [])` hands out is the token, set as `XDG_ACTIVATION_TOKEN` and
-  `DESKTOP_STARTUP_ID`, so the terminal's window can take the focus, and handed back with
-  `launch_failed` when the spawn throws. What the terminal does next
+  `set_environ`). That environment holds no activation token: when the context's
+  `get_startup_notify_id(null, [])` returns an id, that id is the token, set as
+  `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID` so the terminal's window can take the focus,
+  and handed back with `launch_failed` when the launcher or the spawn throws. What the terminal does next
   (a running `ptyxis` opening the window in its own process) is the terminal's. An activation
   whose menu has not closed yet when the extension is disabled opens nothing. The terminal is
   not one of the commands that disable kills (MON), and an exit observed after a disable, or
@@ -198,8 +198,9 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
 - Spec sections: Top processes, Details (the Processes line; the **Open htop** item is
   MON2-P2's), Security and privacy (the `ps` and plain-name rules).
 - The `ps` section of the collection script, its parser in `src/parse.js`, this device's reader of
-  `/proc/<pid>/status`: its logic in a pure `src/processes.js` that Node tests, and only its Gio
-  wiring in `src/local.js`; the Processes grid in the details, `scripts/fake-collect` answering a `processes` value per target (raw lines, so a
+  `/proc/<pid>/status`, split so Node tests its logic: the reads' orchestration in a pure
+  `src/processes.js`, the status parsing and ranking in `src/parse.js`, and the Gio reads, GLib
+  timers, and sample assembly in `src/local.js`; the Processes grid in the details, `scripts/fake-collect` answering a `processes` value per target (raw lines, so a
   BusyBox-style `12.3m` or a non-ASCII name goes through the real parser; `local` included), README
   (the details table) and `docs/screenshots/menu.png`.
 
