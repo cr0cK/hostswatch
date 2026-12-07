@@ -346,6 +346,7 @@ export default class HostswatchExtension extends Extension {
             clearTimer: id => GLib.Source.remove(id),
             now: () => GLib.get_monotonic_time() / 1000,
             intervalSeconds: () => this._settings.get_int('refresh-interval'),
+            menuOpen: () => this._menuOpen,
             onChange: () => this._queueRender(),
             // A device no longer sampled closes its stream.
             release: id => this._streams?.close(id),
