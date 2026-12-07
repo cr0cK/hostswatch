@@ -6,6 +6,7 @@
 // is dropped up to its `@@end` line, and the sample waiting on it times out, instead of growing in
 // the Shell's memory.
 const MAX_BLOCK_CHARS = 1024 * 1024;
+const MAX_END_LINE_CHARS = 64;
 
 /** Splits a stream's output, chunk by chunk, into blocks that each end with an `@@end` line. */
 export class BlockSplitter {
@@ -31,7 +32,8 @@ export class BlockSplitter {
         const lines = (this._partial + chunk).split('\n');
         this._partial = lines.pop();
         for (const line of lines) {
-            const end = line.startsWith('@@') && line.slice(2).trim() === 'end';
+            // An end line is short: a long line that trims to `@@end` is output to drop, not an end.
+            const end = line.length <= MAX_END_LINE_CHARS && line.startsWith('@@') && line.slice(2).trim() === 'end';
             if (this._dropping) {
                 this._dropping = !end;
                 continue;

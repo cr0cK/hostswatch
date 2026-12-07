@@ -75,6 +75,12 @@ test('a line that never ends is dropped with its block, and its @@end suffix end
     assert.deepEqual(splitter.push('@@a\n@@end\n'), ['@@a\n@@end\n']);
 });
 
+test('a padded @@end line longer than an end line ends no block', () => {
+    const splitter = new BlockSplitter();
+    assert.deepEqual(splitter.push(`@@a\n@@end${' '.repeat(100)}\n`), []);
+    assert.deepEqual(splitter.push('@@end\n'), ['@@a\n@@end' + ' '.repeat(100) + '\n@@end\n']);
+});
+
 test('one process serves sample after sample', async () => {
     const h = harness();
     const first = h.next();
