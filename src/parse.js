@@ -12,7 +12,7 @@ export const COLLECT_SCRIPT = [
     'done',
     'echo @@boot_id; cat /proc/sys/kernel/random/boot_id 2>/dev/null',
     'echo @@df; timeout 3 df -klPT -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null',
-    'echo @@ps; p=$(timeout 2 ps -eo rss=,pid=,comm= 2>/dev/null) && printf "%s\\n" "$p" | sort -rn | head -n 3 | tr -c "[:print:]\\n" "?"',
+    'echo @@ps; p=$(timeout 2 ps -eo rss=,pid=,comm= 2>/dev/null) && { printf "%s\\n" "$p" | grep -qv "^ *[0-9][0-9]*  *[0-9][0-9]*  *[^ ]"; [ $? -eq 1 ]; } && printf "%s\\n" "$p" | sort -rn | head -n 3 | tr -c "[:print:]\\n" "?"',
     'echo @@end',
 ].join('\n');
 
