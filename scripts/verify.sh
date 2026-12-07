@@ -776,6 +776,7 @@ pointer_park
 menu_shot "$SHOTS/menu-htop.png"
 pointer_click "$OPEN"
 wait_terminal 1
+check "the item's label is its accessible label" test "$(shell_eval "$OPEN.label_actor === $OPEN.label")" = true
 check "the fake terminal ran once, the automatic ptyxis, with its arguments and the program" \
     test "$(term_get 1 "r['name']"):$(term_argv 1)" = "ptyxis:$(json_args --new-window -- "${LOCAL_PROGRAM[@]}")"
 check "the menu was closed when it ran" test "$(term_get 1 "r['menuOpen']")" = False
@@ -799,9 +800,11 @@ check "the menu was closed when it ran" test "$(term_get 1 "r['menuOpen']")" = F
 check "the menu is closed" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = false
 # A device that cannot be watched has no item; even if one were activated, no name that is not a
 # valid SSH target reaches ssh.
+check "the item of a device with no SSH name is hidden, and yet reactive" \
+    test "$(shell_eval "[$ENTRY('nDEV6').open.visible, $ENTRY('nDEV6').open.reactive].join('|')")" = "false|true"
 shell_eval "$ENTRY('nDEV6').open.activate(); 'ok'" >/dev/null
 sleep 1
-check "the hidden item of a device with no SSH name runs nothing" test "$(term_count)" = 1
+check "activating it anyway runs nothing" test "$(term_count)" = 1
 
 begin "Open htop: the terminal is spawned only once the menu has closed" 2
 wait_state "s.sample !== null"
@@ -814,6 +817,17 @@ check "with the menu still open, no terminal has run" test "$(term_count)" = 0
 shell_eval "delete $HL_EXT._indicator.menu.close; $HL_EXT._indicator.menu.close(); 'ok'" >/dev/null
 wait_terminal 1
 check "once it closes, the terminal runs, with the menu closed" test "$(term_get 1 "r['menuOpen']")" = False
+
+begin "Open htop: an activation whose menu has not closed when the extension is disabled opens nothing" 2
+wait_state "s.sample !== null"
+open_expanded local
+shell_eval "$HL_EXT._indicator.menu.close = () => {}; 'ok'" >/dev/null
+shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+shell_eval "Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
+sleep 2
+check "no terminal ran" test "$(term_count)" = 0
+shell_eval "Main.extensionManager.enableExtension('$HL_UUID')" >/dev/null
+wait_for "Main.extensionManager.lookup('$HL_UUID')?.state === 1"
 
 begin "Open htop: the item shows while the first sample runs, after a failed first sample, and with stale values" 2
 fake_set local.sleep 4

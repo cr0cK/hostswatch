@@ -9,8 +9,12 @@ import GLib from 'gi://GLib';
  * PATH for the automatic choice only (the headless runs point it at a directory of fakes).
  */
 export function terminalEnvironment() {
+    const searchPath = GLib.getenv('HOSTSWATCH_TERMINAL_PATH') ?? GLib.getenv('PATH') ?? '';
     return {
-        autoPath: GLib.getenv('HOSTSWATCH_TERMINAL_PATH') ?? GLib.getenv('PATH') ?? '',
+        // A relative entry means a directory of this process's own working directory: made
+        // absolute here, since the terminal is spawned from the home directory.
+        autoPath: searchPath.split(':').filter(Boolean)
+            .map(directory => GLib.canonicalize_filename(directory, null)).join(':'),
         isExecutable: path => GLib.file_test(path, GLib.FileTest.IS_EXECUTABLE) &&
             !GLib.file_test(path, GLib.FileTest.IS_DIR),
         findProgram: name => GLib.find_program_in_path(name),
