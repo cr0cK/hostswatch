@@ -140,7 +140,10 @@ and moves, hides, and goes with them.
   `htop`): no notification. The next candidate is not tried. Hostswatch never kills it: on
   disable, the terminal stays open and its exit is no longer watched.
 - Each activation spawns its own terminal command, in the home directory
-  (`Gio.SubprocessLauncher.set_cwd`), with the Shell's environment; what the terminal does next
+  (`Gio.SubprocessLauncher.set_cwd`), with the environment of a Shell launch context
+  (`global.create_app_launch_context(timestamp, -1).get_environment()`, set with
+  `set_environ`), so the terminal gets the activation token and startup ID that let its window
+  take the focus; what the terminal does next
   (a running `ptyxis` opening the window in its own process) is the terminal's. An activation
   whose menu has not closed yet when the extension is disabled opens nothing. The terminal is
   not one of the commands that disable kills (MON), and an exit observed after a disable, or
@@ -215,7 +218,8 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
   kernel's `\n` escape, a literal backslash, and invalid UTF-8.
 - `scripts/verify.sh` on GNOME Shell 51, without the fake for this device (the real reader):
   with the menu open, its Processes line lists 3 processes (the test session has more than 3),
-  sizes in decreasing order; MON's check that this device's sampling starts no collection
+  sizes in decreasing order, checked through Eval only: the scenario takes no screenshot and
+  prints no name, since the names are the test host's real ones; MON's check that this device's sampling starts no collection
   process still passes.
 - The section run through the exact SSH wrapper (`sh -c 'exec sh -c '"'"'<STREAM_SCRIPT>'"'"'
   hostswatch 1'`) gives two whole samples in a row, each with its `ps` section, with a process
@@ -267,14 +271,15 @@ Each plan is one PR, delivered in order. Its delivery is stamped on the tracking
   on `PATH`, and answers each check yes or no from screenshots taken before and after each key
   sent:
   1. the window opens and runs the program;
-  2. for this device, `htop` sorted by memory (`MEM%` marked as the sort column) when it is
-     installed, and, run again with a `PATH` without `htop`, `top` sorted by `%MEM`, largest
-     first;
+  2. for this device, `htop` sorted by memory (`MEM%` marked as the sort column), recorded as
+     not run when `htop` is not installed; and, run again with `PATH` set to a scratch directory
+     of links to `sh`, `timeout`, and `top` only, `top` sorted by `%MEM`, largest first;
   3. for a remote device reachable over SSH from the test session, the same; with none
      reachable, the check is recorded as not run;
   4. a failed login (`ssh` to a name that does not resolve) keeps the window open on the
      `exited with 255` line until <kbd>Enter</kbd>;
-  5. the window closes when the program exits.
+  5. the window closes when the program exits;
+  6. the new window is the focused one (`global.display.focus_window`, read through Eval).
 - The answers, without any device name, go in the PR text. A check that fails changes this
   spec first: the terminal's arguments, or its row of the table. The other rows of the table
   (`xdg-terminal-exec`, `gnome-terminal`, `kgx`) are not run by the prototype, and the README
