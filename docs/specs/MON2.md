@@ -1,6 +1,6 @@
 ---
 code: MON2
-status: draft
+status: active
 version: v0.1
 created: 2026-12-06
 builds-on: MON
