@@ -261,6 +261,8 @@ export default class HostswatchExtension extends Extension {
         this._streams = new Streams({
             setTimer: (milliseconds, callback) => this._setTimer(milliseconds, callback),
             clearTimer: id => GLib.Source.remove(id),
+            // The wall clock: the monotonic one stops while the machine is suspended.
+            now: () => GLib.get_real_time() / 1000,
         });
         // HOSTSWATCH_LOCAL_NAME replaces the host name in the headless runs, so their
         // screenshots never show a real machine.
@@ -474,8 +476,9 @@ export default class HostswatchExtension extends Extension {
             this._ssh, ...SSH_OPTIONS, ...this._controlOptions, device.name,
             `exec sh -c '${STREAM_SCRIPT}' hostswatch ${interval}`,
         ];
+        // A block kept longer than two intervals is stale: the next one is due by then.
         const handle = this._streams.next(device.id, argv.join('\n'),
-            this._runner.timeLimit(SAMPLE_TIMEOUT_SECONDS) * 1000,
+            this._runner.timeLimit(SAMPLE_TIMEOUT_SECONDS) * 1000, 2 * interval * 1000,
             (onText, onEnd) => this._runner.stream(argv, onText, onEnd));
         const result = handle.result.then(reply => {
             if (reply.text !== undefined)

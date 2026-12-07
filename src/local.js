@@ -5,6 +5,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {InFlight} from './inflight.js';
 import {dfSection, localFilesystems, sampleText} from './parse.js';
 
 // The sections of the collection script, in its order, with the file each one reads.
@@ -16,6 +17,10 @@ const SECTIONS = [
 const MOUNTS = '/proc/self/mounts';
 // Like the script's `timeout 3 df`: sizes that take longer leave the filesystems out.
 const DF_LIMIT_MS = 3000;
+// The time limit cannot stop a statfs blocked in a Gio worker thread, by a hung mount: a mount
+// whose statfs is still pending is left out of the next samples, so it holds one worker at most.
+// Kept by the module, so a disable and enable of the extension does not start a second one.
+const STATFS = new InFlight();
 
 /** A file's text, or '' when it cannot be read, as `cat 2>/dev/null` gives. */
 function readText(path, cancellable) {
@@ -80,7 +85,9 @@ export class LocalReader {
             Promise.all(SECTIONS.map(([, path]) => readText(path, cancellable))),
             readText(MOUNTS, cancellable),
         ]);
-        const sizes = Promise.all(localFilesystems(mounts).map(f => withSize(f, cancellable)));
+        const sizes = Promise.all(localFilesystems(mounts)
+            .map(f => STATFS.run(f.mount, () => withSize(f, cancellable)))
+            .filter(Boolean));
         const filesystems = await new Promise(resolve => {
             this._after(read, DF_LIMIT_MS, () => resolve([]));
             sizes.then(resolve);

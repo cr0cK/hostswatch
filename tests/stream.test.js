@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import {BlockSplitter, Streams} from '../src/stream.js';
 
 const BLOCK = '@@meminfo\nMemTotal: 1 kB\n@@end\n';
+const MAX_AGE = 10000;
 
 test('the splitter gives each block once its @@end line is complete, whatever the chunks', () => {
     const splitter = new BlockSplitter();
@@ -23,6 +24,7 @@ function harness() {
             return id;
         },
         clearTimer: id => h.timers.delete(id),
+        now: () => h.time,
     });
     h.open = (onText, onEnd) => {
         const process = {onText, onEnd, killed: false};
@@ -34,7 +36,7 @@ function harness() {
             },
         };
     };
-    h.next = (key = 'a', id = 'nas') => h.streams.next(id, key, 10000, h.open);
+    h.next = (key = 'a', id = 'nas') => h.streams.next(id, key, 10000, MAX_AGE, h.open);
     h.last = () => h.opened[h.opened.length - 1];
     h.advance = async ms => {
         h.time += ms;
@@ -106,7 +108,7 @@ test('a stream that ends gives its end to the waiting sample, or to the next one
 
 test('a process that cannot start ends at once', async () => {
     const h = harness();
-    const handle = h.streams.next('nas', 'a', 10000, (_onText, onEnd) => {
+    const handle = h.streams.next('nas', 'a', 10000, MAX_AGE, (_onText, onEnd) => {
         onEnd({missing: true});
         return {kill() {}};
     });
@@ -148,4 +150,36 @@ test('a stale handle\'s kill leaves the newer stream alone', async () => {
     h.next();
     old.kill();
     assert.equal(h.last().killed, false);
+});
+
+test('an end recorded after a block wins: the block is dropped and the end given at once', async () => {
+    const h = harness();
+    const first = h.next();
+    h.last().onText(BLOCK);
+    await first.result;
+    h.last().onText(BLOCK.replace('1 kB', '2 kB'));
+    h.last().onEnd({exitCode: 255, stderr: 'Connection reset'});
+    assert.deepEqual(await h.next().result, {end: {exitCode: 255, stderr: 'Connection reset'}});
+    h.next();
+    assert.equal(h.opened.length, 2, 'the block went with the stream');
+});
+
+test('a block kept longer than the maximum age is dropped, and the sample waits for the next', async () => {
+    const h = harness();
+    const first = h.next();
+    h.last().onText(BLOCK);
+    await first.result;
+    h.last().onText(BLOCK.replace('1 kB', '2 kB'));
+    await h.advance(MAX_AGE + 1); // such as a suspend, which the injected clock counts
+    let settled = null;
+    const second = h.next();
+    second.result.then(reply => (settled = reply));
+    await new Promise(r => setImmediate(r));
+    assert.equal(settled, null, 'the old block is not given');
+    h.last().onText(BLOCK.replace('1 kB', '3 kB'));
+    assert.deepEqual(await second.result, {text: BLOCK.replace('1 kB', '3 kB')});
+
+    h.last().onText(BLOCK.replace('1 kB', '4 kB'));
+    await h.advance(MAX_AGE);
+    assert.deepEqual(await h.next().result, {text: BLOCK.replace('1 kB', '4 kB')}, 'at the maximum age, still given');
 });

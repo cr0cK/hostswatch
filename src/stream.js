@@ -28,27 +28,30 @@ export class BlockSplitter {
 /**
  * One stream per device, opened by the first sample asked of it and kept open between samples.
  *
- * Injected: setTimer(milliseconds, callback) and clearTimer(id).
+ * Injected: setTimer(milliseconds, callback), clearTimer(id), and now(): milliseconds on a clock
+ * that keeps counting while the machine is suspended, to age the blocks kept between samples.
  */
 export class Streams {
-    constructor({setTimer, clearTimer}) {
+    constructor({setTimer, clearTimer, now}) {
         this._setTimer = setTimer;
         this._clearTimer = clearTimer;
+        this._now = now;
         this._streams = new Map();
     }
 
     /**
      * The next sample of a device: {result, kill()}. result resolves with {text}, the newest
-     * block received since the previous sample, or the next one; with {end}, how the stream
-     * ended on its own; or with {timedOut: true} when no block came in timeoutMs, which closes
-     * the stream. The next sample after an end or a time limit opens a new stream. A stream
-     * opened with another key (another SSH target or interval) is closed first. kill() closes
-     * the stream.
+     * block received since the previous sample if it is at most maxAgeMs old, else the next one;
+     * with {end}, how the stream ended on its own, at once even when a block came before the
+     * end, so values that may be from before a suspend are never shown as new; or with
+     * {timedOut: true} when no block came in timeoutMs, which closes the stream. The next sample
+     * after an end or a time limit opens a new stream. A stream opened with another key
+     * (another SSH target or interval) is closed first. kill() closes the stream.
      *
      * open(onText, onEnd) starts the stream's process and returns {kill()}: onText(text) gets
      * its output as it comes, onEnd(info) is called once when it ends on its own.
      */
-    next(id, key, timeoutMs, open) {
+    next(id, key, timeoutMs, maxAgeMs, open) {
         let stream = this._streams.get(id);
         if (stream && stream.key !== key) {
             this.close(id);
@@ -56,12 +59,13 @@ export class Streams {
         }
         stream ??= this._open(id, key, open);
         const result = new Promise(resolve => {
-            if (stream.block !== null) {
-                resolve({text: stream.block});
-                stream.block = null;
-            } else if (stream.end) {
+            const block = stream.block;
+            stream.block = null;
+            if (stream.end) {
                 this.close(id);
                 resolve({end: stream.end});
+            } else if (block && this._now() - block.at <= maxAgeMs) {
+                resolve({text: block.text});
             } else {
                 stream.waiter = resolve;
                 stream.timer = this._setTimer(timeoutMs, () => {
@@ -95,7 +99,7 @@ export class Streams {
             return;
         const resolve = stream.waiter;
         if (!resolve) {
-            stream.block = block;
+            stream.block = {text: block, at: this._now()};
             return;
         }
         stream.waiter = null;
