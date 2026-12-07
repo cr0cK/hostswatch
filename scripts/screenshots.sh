@@ -49,8 +49,13 @@ gsettings reset "$HL_SCHEMA" refresh-interval
 PREFS="global.display.list_all_windows().find(w => w.get_wm_class() === 'org.gnome.Shell.Extensions')"
 gnome-extensions prefs "$HL_UUID" >/dev/null 2>&1 &
 wait_for "!!$PREFS" 90
-shell_eval "$PREFS.activate(global.get_current_time()); 'ok'" >/dev/null
-sleep 1.5
+# Maximized, so every group shows without scrolling; the page is centered, so keep its middle.
+shell_eval "$PREFS.maximize(); $PREFS.activate(global.get_current_time()); 'ok'" >/dev/null
+sleep 2
 gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Screenshot \
-    --method org.gnome.Shell.Screenshot.ScreenshotWindow true false false "$OUT/preferences.png" >/dev/null
+    --method org.gnome.Shell.Screenshot.ScreenshotWindow true false false "$WORKSHOTS/preferences-full.png" >/dev/null
+magick "$WORKSHOTS/preferences-full.png" -gravity north -crop 760x1060+0+0 +repage "$OUT/preferences.png"
+# Closing the window ends the preferences process, which would otherwise outlive the session.
+shell_eval "$PREFS.delete(global.get_current_time()); 'ok'" >/dev/null
+sleep 1
 echo "Screenshots written to $OUT"

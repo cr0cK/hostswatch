@@ -33,8 +33,8 @@ Do not commit `dist/`.
 ## Trying a change
 
 Tests and headless runs never read a real device or tailnet: `scripts/fake-collect` answers every
-sample, local or over `ssh`, and `scripts/fake-tailscale` the device list
-(see their headers for the files that control their answers). To run the current checkout without
+sample, local or over `ssh`, `scripts/fake-tailscale` the device list, and `scripts/fake-terminal`
+the terminal that Open htop runs (see their headers for the files that control their answers). To run the current checkout without
 touching your desktop session, use the windowed GNOME Shell sandbox (it requires `mutter-devel`
 for the devkit):
 

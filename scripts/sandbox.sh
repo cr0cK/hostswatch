@@ -60,7 +60,11 @@ if ((FAKE)); then
     ln -sf "$ROOT/scripts/fake-tailscale" "$SANDBOX/bin/tailscale"
     [[ -e $FAKE_DIR/status.json ]] || cp "$ROOT/tests/fixtures/status.json" "$FAKE_DIR/status.json"
     export PATH=$SANDBOX/bin:$PATH
-    echo "Fake samples: values in $FAKE_DIR (see scripts/fake-collect)"
+    # Open htop runs a fake terminal that only records its call, so no window opens on a fake device.
+    mkdir -p "$SANDBOX/terminals"
+    ln -sf "$ROOT/scripts/fake-terminal" "$SANDBOX/terminals/ptyxis"
+    export HOSTSWATCH_TERMINAL_PATH=$SANDBOX/terminals
+    echo "Fake samples: values in $FAKE_DIR (see scripts/fake-collect); Open htop logs to $FAKE_DIR/terminal.log"
 fi
 
 echo "Sandbox: $SANDBOX"
