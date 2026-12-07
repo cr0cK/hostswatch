@@ -27,7 +27,7 @@ button of the action line.
 ## SSH devices
 
 - An **SSH device** is a device the user declared by its **SSH name**: the destination passed to
-  `ssh`, such as `fractal`, `fractal-remote`, `nas.home.example.org`, or `192.168.1.20`. It is
+  `ssh`, such as `forge`, `forge-remote`, `nas.home.example.org`, or `100.64.0.20`. It is
   stored in the `ssh-devices` key (see Preferences), in the order the user added them.
 - An SSH name matches `^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`: letters, digits, `-`, and `.`, never
   starting with `-` or `.`, so it can never be read as an option. Its case is kept: `ssh` matches
@@ -93,8 +93,9 @@ button of the action line.
   from the text of an error. Every other failure still shows the status line.
 - A device row shows, after the name, a **tag** in dim text, separated from the name by ` · `:
   `this device` on this device's row (`atlas · this device`), `ssh` on an SSH device's row
-  (`fractal · ssh`), and nothing on a tailnet device's row. Rows carry no pin button: pinning is
-  in the details (see Pinning).
+  (`forge · ssh`), and nothing on a tailnet device's row. Rows carry no pin button and no pin
+  marker: pinning is in the details (see Pinning), the pinned devices come first in pin order,
+  and their chips show in the top bar.
 - An SSH device's row is otherwise a watchable device's row (MON, Menu), with these differences:
   - its dot is green after a successful sample, and grey before its first sample ends and while
     its last sample failed: there is no `Online` to read;
