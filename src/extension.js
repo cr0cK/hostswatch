@@ -11,7 +11,8 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    deviceList, isSshTarget, MAX_PINS, normalizePins, pinDevice, readStatus, renamePins, unpinDevice,
+    deviceList, hasSshDestination, isSshTarget, MAX_PINS, normalizePins, normalizeSshDevices, pinDevice,
+    pruneSshPins, readStatus, renamePins, statusLine, unpinDevice,
 } from './devices.js';
 import {sampleError} from './errors.js';
 import {
@@ -23,11 +24,12 @@ import {memoryUsed, swapUsed} from './metrics.js';
 import {COLLECT_SCRIPT, parseSample, STREAM_SCRIPT} from './parse.js';
 import {CommandRunner} from './runner.js';
 import {Sampler} from './sampler.js';
+import {SSH_OPTIONS} from './ssh.js';
 import {Streams} from './stream.js';
 import {chooseTerminal, failedToOpen, openItemView, programArgv} from './terminal.js';
 import {terminalEnvironment} from './terminal-env.js';
 import {
-    chipView, pinActionView, processRows, rowTag, sameView, scrollDelta, STALE_OPACITY,
+    chipView, pinActionView, processRows, rowOnline, rowTag, sameView, scrollDelta, STALE_OPACITY,
 } from './views.js';
 
 // Pixels kept free between the chips and the clock, and between two chips.
@@ -36,12 +38,6 @@ const CHIP_SPACING = 6;
 const SAMPLE_TIMEOUT_SECONDS = 10;
 const STATUS_TIMEOUT_SECONDS = 10;
 const STATUS_INTERVAL_SECONDS = 30;
-// Every SSH setting not listed here comes from the user's ~/.ssh/config for the device's name.
-const SSH_OPTIONS = [
-    '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=5',
-    '-o', 'ServerAliveCountMax=2', '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no',
-    '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no', '-o', 'UpdateHostKeys=no',
-];
 const LIST_HEIGHT = 480;
 const DIM_OPACITY = 170;
 const LEVEL_CLASSES = ['normal', 'warning', 'critical'].map(level => `hostswatch-level-${level}`);
@@ -339,6 +335,7 @@ export default class HostswatchExtension extends Extension {
         this._statusReading = null;
         this._statusTimer = 0;
         this._list = null;
+        this._known = null;
         this._expanded = null;
         this._menuOpen = false;
         this._renderId = 0;
@@ -361,11 +358,15 @@ export default class HostswatchExtension extends Extension {
         this._settingsId = this._settings.connect('changed', (_settings, key) => {
             if (key === 'terminal-command')
                 this._terminal = this._chooseTerminal();
+            // The SSH devices are part of the list: a change of them takes the list's path.
+            if (key === 'ssh-devices') {
+                this._devicesChanged();
+                return;
+            }
             this._updateTargets();
             this._render();
         });
-        this._updateTargets();
-        this._render();
+        this._devicesChanged();
         this._readStatus();
     }
 
@@ -442,9 +443,14 @@ export default class HostswatchExtension extends Extension {
         this._settings.set_value('pinned-devices', new GLib.Variant('a(ss)', pins));
     }
 
+    /** The SSH names the user declared, as the setting is read. */
+    _sshNames() {
+        return normalizeSshDevices(this._settings.get_strv('ssh-devices'));
+    }
+
     /** The devices, in menu order. */
     _devices() {
-        return deviceList(this._status, this._localName, this._pins());
+        return deviceList(this._status, this._localName, this._pins(), this._sshNames());
     }
 
     /**
@@ -478,7 +484,9 @@ export default class HostswatchExtension extends Extension {
                 return;
             this._statusReading = null;
             const status = readStatus(reply);
-            this._status = status.reason ? {reason: status.reason, peers: []} : {reason: null, ...status};
+            this._status = status.reason
+                ? {reason: status.reason, missing: status.missing === true, peers: []}
+                : {reason: null, ...status};
             this._statusTimer = GLib.timeout_add_seconds(
                 GLib.PRIORITY_DEFAULT, STATUS_INTERVAL_SECONDS, () => {
                     this._statusTimer = 0;
@@ -489,22 +497,27 @@ export default class HostswatchExtension extends Extension {
         });
     }
 
-    /** After a new device list: refreshes the stored pin names, forgets the devices gone, samples. */
+    /**
+     * After a new device list, or a change of the SSH devices: drops the pins of SSH devices no
+     * longer declared, refreshes the stored pin names, forgets the devices gone, and samples.
+     */
     _devicesChanged() {
         const devices = this._devices();
         const pins = this._pins();
-        const renamed = renamePins(pins, devices);
+        const renamed = renamePins(pruneSshPins(pins, this._sshNames()), devices);
         if (renamed !== pins)
             this._setPins(renamed);
-        // A device that stops being watchable, or changes its name (another SSH target), forgets
-        // its values; a sample still running against the old name is killed.
-        const watchable = new Map(devices.filter(d => d.watchable).map(d => [d.id, d.name]));
+        // The targets first: a device that left the list stops being sampled, so forgetting it
+        // below does not start a sample of it again.
+        this._updateTargets();
+        // A device that stops being watchable, changes its name (another SSH target), or leaves
+        // the list forgets its values; a sample still running against the old name is killed.
+        const watchable = new Map(this._devices().filter(d => d.watchable).map(d => [d.id, d.name]));
         for (const [id, name] of this._known ?? []) {
             if (watchable.get(id) !== name)
                 this._sampler.forget(id);
         }
         this._known = watchable;
-        this._updateTargets();
         this._render();
     }
 
@@ -698,6 +711,10 @@ export default class HostswatchExtension extends Extension {
         row.tagLabel = new St.Label({
             opacity: DIM_OPACITY, style_class: 'hostswatch-tag', y_align: Clutter.ActorAlign.CENTER,
         });
+        // The name alone shrinks in a narrow row: it ellipsizes its end, while the tag and the value
+        // keep their natural width (a label that never ellipsizes asks for it as its minimum).
+        row.nameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        row.tagLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
         // The Shell's focus moves from row to row and never into one, so the keyboard pins with P
         // on the focused row; the pointer and the keyboard pin from the action line.
         row.connect('key-press-event', (_actor, event) => {
@@ -720,6 +737,7 @@ export default class HostswatchExtension extends Extension {
         row.spacer = new St.Widget({x_expand: true});
         row.gauge = new Gauge('hostswatch-mini-gauge', false);
         row.valueLabel = new St.Label({style_class: 'hostswatch-row-value', y_align: Clutter.ActorAlign.CENTER});
+        row.valueLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
         const children = [row.dot, row.nameLabel, row.tagLabel, row.spacer, row.gauge.actor, row.valueLabel];
         for (const child of children)
             row.add_child(child);
@@ -893,8 +911,9 @@ export default class HostswatchExtension extends Extension {
     }
 
     _renderMenu() {
-        this._statusItem.visible = this._status.reason !== null;
-        this._statusLabel.text = this._status.reason ? `Tailscale unavailable: ${this._status.reason}` : '';
+        const statusText = statusLine(this._status, this._sshNames().length);
+        this._statusItem.visible = statusText !== null;
+        this._statusLabel.text = statusText ?? '';
         const devices = this._devices();
         const listed = new Set(devices.map(d => d.id));
         // A device that leaves the list while its row or action has the focus takes it along.
@@ -989,7 +1008,7 @@ export default class HostswatchExtension extends Extension {
 
     _renderRow(row, device) {
         const {state, memory, level} = this._view(device);
-        row.dot.style_class = `hostswatch-dot ${device.online ? 'hostswatch-online' : 'hostswatch-offline'}`;
+        row.dot.style_class = `hostswatch-dot ${rowOnline(device, state) ? 'hostswatch-online' : 'hostswatch-offline'}`;
         row.nameLabel.text = device.name;
         const tag = rowTag(device);
         if (row.tagLabel.text !== tag)
@@ -1094,8 +1113,8 @@ export default class HostswatchExtension extends Extension {
      */
     _openHtop(device) {
         // The item of a device without details is hidden, but never trust that: no name that is not
-        // a valid SSH target reaches ssh.
-        if (!this._terminal.argv || !device?.watchable)
+        // a valid SSH target (tailnet) or SSH name (SSH device) reaches ssh.
+        if (!this._terminal.argv || !device?.watchable || !hasSshDestination(device))
             return;
         const argv = [...this._terminal.argv, ...programArgv(device)];
         // The time of the activation gives the terminal's window the focus.

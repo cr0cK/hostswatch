@@ -41,6 +41,11 @@
       <summary>Pinned devices</summary>
       <description>The devices the top bar shows after this device, in order, each as its Tailscale node ID and the name it had when last seen; at most 5.</description>
     </key>
+    <key name="ssh-devices" type="as">
+      <default>[]</default>
+      <summary>SSH devices</summary>
+      <description>The SSH names of the devices reached with ssh outside Tailscale, in the order they were added: at most 10, each a destination that matches ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$. The path to each one comes from ~/.ssh/config.</description>
+    </key>
     <key name="terminal-command" type="s">
       <default>''</default>
       <summary>Terminal command</summary>

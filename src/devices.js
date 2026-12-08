@@ -3,6 +3,10 @@
 
 export const LOCAL_ID = 'local';
 const SSH_TARGET = /^[a-z0-9][a-z0-9-]{0,62}$/;
+// An SSH name: what the user passes to `ssh`, case kept, never starting with `-` or `.`.
+const SSH_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
+const SSH_PREFIX = 'ssh:';
+export const MAX_SSH_DEVICES = 10;
 const ZERO_TIME = '0001-01-01T00:00:00Z';
 
 /** A device's name: the first label of its DNSName, else its HostName, lowercased. */
@@ -15,6 +19,55 @@ export function deviceName(node) {
 /** Whether a name can be passed to ssh: it can never start with `-`, so never reads as an option. */
 export function isSshTarget(name) {
     return SSH_TARGET.test(name);
+}
+
+/** Whether a name is an SSH name: a destination for `ssh` that can never read as an option. */
+export function isSshName(name) {
+    return typeof name === 'string' && SSH_NAME.test(name);
+}
+
+/**
+ * What the SSH devices become when the user submits `text` to add: {names} with the name added at
+ * the end, {ignored: true} for empty text, else {error}: `full` with MAX_SSH_DEVICES declared,
+ * `invalid` for text that is not an SSH name, `duplicate` for a name already declared. `stored`
+ * is what the setting holds: the list is written as it is read.
+ */
+export function addSshDevice(stored, text) {
+    const name = text.trim();
+    if (name === '')
+        return {ignored: true};
+    const names = normalizeSshDevices(stored);
+    if (names.length >= MAX_SSH_DEVICES)
+        return {error: 'full'};
+    if (!isSshName(name))
+        return {error: 'invalid'};
+    if (names.includes(name))
+        return {error: 'duplicate'};
+    return {names: [...names, name]};
+}
+
+/**
+ * Whether a device's name may be passed to `ssh`: each source keeps its own check, a tailnet
+ * device's name a valid SSH target, an SSH device's a valid SSH name. This device is never reached
+ * with ssh.
+ */
+export function hasSshDestination(device) {
+    if (device.local)
+        return true;
+    return device.ssh ? isSshName(device.name) : isSshTarget(device.name);
+}
+
+/** The ID of an SSH device. */
+export function sshDeviceId(name) {
+    return `${SSH_PREFIX}${name}`;
+}
+
+/** The SSH names as stored and edited elsewhere are read: each valid one once, the first 10. */
+export function normalizeSshDevices(names) {
+    const seen = new Set();
+    return (Array.isArray(names) ? names : [])
+        .filter(name => isSshName(name) && !seen.has(name) && seen.add(name))
+        .slice(0, MAX_SSH_DEVICES);
 }
 
 /** What follows the first label of a DNS name: the tailnet's domain, or '' without one. */
@@ -37,7 +90,7 @@ function lastSeen(value) {
  */
 export function readStatus(result) {
     if (result.missing)
-        return {reason: 'tailscale not found'};
+        return {reason: 'tailscale not found', missing: true};
     if (result.timedOut)
         return {reason: 'tailscale did not answer in 10 s'};
     let status;
@@ -80,16 +133,29 @@ function byName(a, b) {
 }
 
 /**
+ * The text of the menu's status line, or null when it hides: `tailscale` failing shows it, except
+ * when it is not found and an SSH device is declared, since a user of SSH devices alone may not
+ * use Tailscale. `status` is what readStatus returned.
+ */
+export function statusLine(status, sshCount) {
+    if (!status.reason || (status.missing && sshCount > 0))
+        return null;
+    return `Tailscale unavailable: ${status.reason}`;
+}
+
+/**
  * The devices of the menu, in its order: this device, the pinned devices in pin order, the other
  * watchable ones, the other online ones, then the offline ones, by name within each group.
  * `status` is what readStatus returned; `localName` names this device when Tailscale fails;
  * `pins` is the pinned [id, name] pairs. Each device is {id, name, local, online, os, lastSeen,
- * shared, watchable, pinned}; this device's id is always LOCAL_ID.
+ * shared, watchable, pinned, ssh}; this device's id is always LOCAL_ID. `sshNames` are the
+ * SSH devices, read by normalizeSshDevices: always watchable, never merged with a tailnet
+ * device of the same name, and sorted after it.
  */
-export function deviceList(status, localName, pins) {
+export function deviceList(status, localName, pins, sshNames = []) {
     const local = {
         id: LOCAL_ID, name: status.self?.name || localName, local: true, online: true, os: 'linux',
-        lastSeen: null, shared: false, watchable: true, pinned: false,
+        lastSeen: null, shared: false, watchable: true, pinned: false, ssh: false,
     };
     const pinOrder = new Map(pins.map(([id], index) => [id, index]));
     const peers = (status.peers ?? [])
@@ -99,7 +165,15 @@ export function deviceList(status, localName, pins) {
             local: false,
             watchable: peer.online && peer.os === 'linux' && !peer.shared && isSshTarget(peer.name),
             pinned: pinOrder.has(peer.id),
+            ssh: false,
         }));
+    for (const name of sshNames) {
+        const id = sshDeviceId(name);
+        peers.push({
+            id, name, local: false, online: true, os: 'linux', lastSeen: null, shared: false,
+            watchable: true, pinned: pinOrder.has(id), ssh: true,
+        });
+    }
     const group = device => {
         if (device.pinned)
             return 0;
@@ -108,7 +182,7 @@ export function deviceList(status, localName, pins) {
         return device.online ? 2 : 3;
     };
     peers.sort((a, b) => group(a) - group(b) ||
-        (a.pinned ? pinOrder.get(a.id) - pinOrder.get(b.id) : byName(a, b)));
+        (a.pinned ? pinOrder.get(a.id) - pinOrder.get(b.id) : byName(a, b) || Number(a.ssh) - Number(b.ssh)));
     return [local, ...peers];
 }
 
@@ -125,6 +199,16 @@ export function pinDevice(pins, id, name) {
 export function normalizePins(pins) {
     const seen = new Set([LOCAL_ID]);
     return pins.filter(([id]) => !seen.has(id) && seen.add(id)).slice(0, MAX_PINS);
+}
+
+/**
+ * The pins without the SSH devices no longer declared: an `ssh:<name>` pin whose name is not in
+ * `sshNames`. The same array when nothing is removed; other pins are left as they are.
+ */
+export function pruneSshPins(pins, sshNames) {
+    const declared = new Set(sshNames.map(sshDeviceId));
+    const kept = pins.filter(([id]) => !id.startsWith(SSH_PREFIX) || declared.has(id));
+    return kept.length === pins.length ? pins : kept;
 }
 
 export function unpinDevice(pins, id) {

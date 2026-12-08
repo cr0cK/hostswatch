@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-    chipName, chipView, pinActionView, processName, processRows, rowTag, sameView, scrollDelta, STALE_OPACITY,
+    chipName, chipView, pinActionView, processName, processRows, rowOnline, rowTag, sameView, scrollDelta,
+    STALE_OPACITY,
 } from '../src/views.js';
 
 const DEVICE = {name: 'nas', watchable: true, online: true};
@@ -74,6 +75,28 @@ test('a process name past 24 characters is ellipsized, and one of 24 is not', ()
 test('only this device\'s row carries a tag', () => {
     assert.equal(rowTag({local: true, name: 'atlas'}), ' · this device');
     assert.equal(rowTag({local: false, name: 'nas'}), '');
+});
+
+test('an SSH device\'s row carries the ssh tag', () => {
+    assert.equal(rowTag({local: false, ssh: true, name: 'forge'}), ' · ssh');
+});
+
+test('an SSH device\'s dot is green only after a successful sample', () => {
+    const ssh = {ssh: true, online: true};
+    assert.equal(rowOnline(ssh, {sample: null, error: null}), false, 'before its first sample ends');
+    assert.equal(rowOnline(ssh, {sample: {}, error: null}), true);
+    assert.equal(rowOnline(ssh, {sample: {}, error: {short: 'timeout'}}), false, 'stale after a failure');
+    assert.equal(rowOnline(ssh, {sample: null, error: {short: 'timeout'}}), false);
+    assert.equal(rowOnline({ssh: false, online: true}, {sample: null, error: null}), true, 'a tailnet device reads Online');
+    assert.equal(rowOnline({ssh: false, online: false}, {sample: {}, error: null}), false);
+});
+
+test('an SSH device\'s chip reads like a watchable one: stale after a failure, never off', () => {
+    const ssh = {name: 'forge', watchable: true, ssh: true, online: true};
+    assert.equal(chipView(ssh, {state: state({error: {short: 'timeout'}}), memory: null, level: null}).value, '—');
+    assert.equal(chipView(ssh, {state: state(), memory: null, level: null}).value, '…');
+    assert.equal(chipView(ssh, {state: state({stale: true, error: {}}), memory: {percent: 40}, level: 'normal'}).opacity,
+        STALE_OPACITY);
 });
 
 test('the pin action reads Pin or Unpin, none for this device', () => {

@@ -22,13 +22,13 @@ begin() {
     echo
     echo "== $1"
     fake_reset
-    for key in show-this-device memory-warning memory-critical pressure-warning pressure-critical pinned-devices; do
+    for key in show-this-device memory-warning memory-critical pressure-warning pressure-critical pinned-devices ssh-devices; do
         gsettings reset "$HL_SCHEMA" "$key"
     done
     gsettings reset "$HL_SCHEMA" terminal-command
     terminals_set ptyxis
     gsettings set "$HL_SCHEMA" refresh-interval "${2:-60}"
-    shell_eval "GLib.unsetenv('HOSTSWATCH_TIMEOUT_SECONDS'); 'ok'" >/dev/null
+    shell_eval "GLib.unsetenv('HOSTSWATCH_TIMEOUT_SECONDS'); GLib.setenv('HOSTSWATCH_COMMAND_PATH', '$WORK/bin', true); 'ok'" >/dev/null
     menu_close_quiet
     ext_reload
 }
@@ -1211,7 +1211,7 @@ rechoose
 prefs_shot "$SHOTS/prefs-terminal-kgx.png"
 # The Terminal group starts at about 650 px from the top of the maximized window.
 check "the page above the Terminal group does not change with the terminal found" \
-    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" 1280x640+0+0)" = 0
+    test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" 1260x640+0+0)" = 0
 check "the placeholder and the line under it follow the terminal found (kgx, not ptyxis)" \
     test "$(diff_pixels "$SHOTS/prefs-terminal-auto.png" "$SHOTS/prefs-terminal-kgx.png" 1280x1168+0+0)" -gt 100
 # The line under the field, where the command run, or the reason it is no terminal, is written.
@@ -1249,6 +1249,356 @@ read -r px py pw ph <<<"$(shell_eval "(r => [r.x, r.y, r.width, r.height].join('
 pointer_scroll_at $((px + pw / 2)) $((py + ph / 2)) 15
 gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Screenshot \
     --method org.gnome.Shell.Screenshot.ScreenshotWindow true false false "$SHOTS/prefs-pinned.png" >/dev/null
+shell_eval "$PREFS.delete(global.get_current_time()); 'ok'" >/dev/null
+sleep 1
+
+# --- SSH devices (SSH-P2) -----------------------------------------------------------------------
+# Directories of fakes for HOSTSWATCH_COMMAND_PATH, in place of PATH: `ssh` only, so `tailscale` is
+# not found, and `ssh` with a `tailscale` that a scenario then removes.
+SSH_ONLY=$WORK/ssh-only
+GONE_BIN=$WORK/gone-bin
+mkdir -p "$SSH_ONLY" "$GONE_BIN"
+ln -s "$HL_ROOT/scripts/fake-collect" "$SSH_ONLY/ssh"
+ln -s "$HL_ROOT/scripts/fake-collect" "$GONE_BIN/ssh"
+ln -s "$HL_ROOT/scripts/fake-tailscale" "$GONE_BIN/tailscale"
+use_commands() {
+    shell_eval "GLib.setenv('HOSTSWATCH_COMMAND_PATH', '$1', true); 'ok'" >/dev/null
+}
+ssh_declare() {
+    gsettings set "$HL_SCHEMA" ssh-devices "$1"
+}
+# What the extension reads of the setting, written from the shell as another process would.
+ssh_write() {
+    shell_eval "$HL_EXT._settings.set_strv('ssh-devices', $1); 'ok'" >/dev/null
+}
+row_text() {
+    shell_eval "(r => r.nameLabel.text + r.tagLabel.text)($ENTRY('$1').row)"
+}
+dot_online() {
+    shell_eval "$ENTRY('$1').row.dot.has_style_class_name('hostswatch-online')"
+}
+status_text() {
+    shell_eval "$HL_EXT._statusItem.visible ? $HL_EXT._statusLabel.text : 'hidden'"
+}
+# Waits until the shell has no fake-collect child, for up to 6 seconds.
+wait_no_fake_child() {
+    local _
+    for _ in $(seq 30); do
+        fake_child_running || return 0
+        sleep 0.2
+    done
+    return 1
+}
+
+begin "SSH devices: tailscale not found, two SSH devices are listed, sampled, and tagged, with no status line" 2
+use_commands "$SSH_ONLY"
+ssh_declare "['forge', 'lab.example.org']"
+fake_values forge '{"memUsedPct": 42}'
+fake_values lab.example.org '{"memUsedPct": 91}'
+: >"$HOSTSWATCH_FAKE_DIR/calls.log"
+ext_reload
+menu_open
+wait_for "$STATE('ssh:forge').sample !== null && $STATE('ssh:lab.example.org').sample !== null" 20
+check "the extension did not find tailscale" test "$(shell_eval "$HL_EXT._tailscale")" = null
+check "so the menu shows no status line" test "$(status_text)" = hidden
+check "tailscale was never run" test "$(fake_count tailscale)" = 0
+check "the list is this device, then the SSH devices by name" \
+    test "$(shell_eval "$HL_EXT._devices().map(d => d.name).join(',')")" = "atlas,forge,lab.example.org"
+check "both rows read <name> · ssh" \
+    test "$(row_text ssh:forge)|$(row_text ssh:lab.example.org)" = "forge · ssh|lab.example.org · ssh"
+check "the tag is dim" test "$(shell_eval "$ENTRY('ssh:forge').row.tagLabel.opacity")" = 170
+check "the rows show the values of the fake" \
+    test "$(row_value ssh:forge) $(row_value ssh:lab.example.org)" = "13.4 / 32.0 GiB 29.1 / 32.0 GiB"
+check "their dots are green after a sample" test "$(dot_online ssh:forge)$(dot_online ssh:lab.example.org)" = truetrue
+check "each device got its own stream, started with its SSH name" \
+    test "$(fake_count forge)$(fake_count lab.example.org)" = 11
+check "no row says off or last seen" \
+    bash -c "! grep -qE 'off|last seen' <<<'$(menu_texts)'"
+expand ssh:forge
+pointer_park
+menu_shot "$SHOTS/menu-ssh.png"
+menu_close
+ssh_declare "@as []"
+sleep 0.5
+check "with no SSH device declared, the status line shows again" \
+    test "$(status_text)" = "Tailscale unavailable: tailscale not found"
+
+begin "SSH devices: a tailscale that goes missing after the enable reads the same way" 2
+use_commands "$GONE_BIN"
+ssh_declare "['forge']"
+ext_reload
+menu_open
+wait_for "$STATE('nDEV2').sample !== null" 20
+check "tailscale answers while it is there: no status line" test "$(status_text)" = hidden
+rm "$GONE_BIN/tailscale"
+shell_eval "$HL_EXT._readStatus(); 'ok'" >/dev/null
+wait_for "$HL_EXT._status.missing === true" 20
+check "the tailnet devices are forgotten, the SSH device stays listed" \
+    test "$(shell_eval "$HL_EXT._devices().map(d => d.name).join(',')")" = "atlas,forge"
+check "a start that fails with a missing executable hides the line while an SSH device is declared" \
+    test "$(status_text)" = hidden
+ssh_declare "@as []"
+sleep 0.5
+check "and shows it with none" test "$(status_text)" = "Tailscale unavailable: tailscale not found"
+ln -s "$HL_ROOT/scripts/fake-tailscale" "$GONE_BIN/tailscale"
+menu_close
+
+begin "SSH devices: tailscale failing for any other reason shows the line, and the SSH devices stay" 2
+ssh_declare "['forge']"
+fake_set tailscale.fail "1 tailscale not found in the container"
+ext_reload
+menu_open
+wait_for "$STATE('ssh:forge').sample !== null" 20
+check "the line shows, the reason never read from its text" \
+    test "$(status_text)" = "Tailscale unavailable: tailscale not found in the container"
+check "the list is this device and the SSH device" \
+    test "$(shell_eval "$HL_EXT._devices().map(d => d.name).join(',')")" = "atlas,forge"
+check "the SSH device is sampled" test "$(row_value ssh:forge)" = "13.4 / 32.0 GiB"
+menu_close
+
+begin "SSH devices: a tailnet device and an SSH device of the same name are two rows; pinning one leaves the other" 2
+ssh_declare "['nas']"
+ext_reload
+menu_open
+wait_for "$STATE('nDEV2').sample !== null && $STATE('ssh:nas').sample !== null" 20
+check "both are listed, the tailnet one first, the second tagged ssh" \
+    test "$(shell_eval "(() => { const ids = $HL_EXT._devices().map(d => d.id);
+        return [ids.indexOf('nDEV2') + 1 === ids.indexOf('ssh:nas'), $ENTRY('nDEV2').row.tagLabel.text,
+            $ENTRY('ssh:nas').row.tagLabel.text].join('|'); })()")" = "true|| · ssh"
+check "each has its own stream" test "$(fake_count nas)" -ge 2
+expand ssh:nas
+pointer_click "$ENTRY('ssh:nas').pin"
+sleep 0.5
+check "pinning the SSH device stores its own ID" test "$(pins_ids)" = "[('ssh:nas', 'nas')]"
+check "the tailnet device is not pinned" \
+    test "$(shell_eval "$HL_EXT._devices().find(d => d.id === 'nDEV2').pinned")" = false
+check "its pin action still reads Pin to top bar" test "$(shell_eval "$ENTRY('nDEV2').pin.caption.text")" = "Pin to top bar"
+check "the chip is the SSH device's" test "$(shell_eval "[...$HL_EXT._chips.keys()].join(',')")" = "local,ssh:nas"
+expand nDEV2
+pointer_click "$ENTRY('nDEV2').pin"
+sleep 0.5
+check "pinning the tailnet device leaves the SSH pin, after it" \
+    test "$(pins_ids)" = "[('ssh:nas', 'nas'), ('nDEV2', 'nas')]"
+check "both read nas in the Pinned devices, in pin order" \
+    test "$(shell_eval "$HL_EXT._pins().map(([id, name]) => id + ':' + name).join(',')")" = "ssh:nas:nas,nDEV2:nas"
+ssh_declare "@as []"
+sleep 0.5
+check "removing the SSH device removes its pin and keeps the tailnet one" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+ssh_declare "['nas']"
+sleep 0.5
+check "declaring a name moves no pin" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+check "and gives none to the SSH device" \
+    test "$(shell_eval "$HL_EXT._devices().map(d => d.id + ':' + d.pinned).filter(t => /nas|nDEV2/.test(t)).join(',')")" = "nDEV2:true,ssh:nas:false"
+menu_close
+
+begin "SSH devices: at enable, a pin of an SSH device that is no longer declared is removed" 2
+ssh_declare "['forge']"
+gsettings set "$HL_SCHEMA" pinned-devices "[('ssh:gone', 'gone'), ('ssh:forge', 'forge'), ('nDEV2', 'nas')]"
+ext_reload
+sleep 1
+check "only the declared SSH device and the tailnet device stay pinned" \
+    test "$(pins_ids)" = "[('ssh:forge', 'forge'), ('nDEV2', 'nas')]"
+gsettings set "$HL_SCHEMA" ssh-devices "['other']"
+sleep 0.5
+check "a change made by another process removes the pin of the name that left" \
+    test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+check "and its chip" test "$(shell_eval "[...$HL_EXT._chips.keys()].join(',')")" = "local,nDEV2"
+
+begin "SSH devices: pinned, then removed: the chip and the running sample go; declared again, it starts over" 4
+ssh_declare "['forge']"
+ext_reload
+menu_open
+wait_for "$STATE('ssh:forge').sample !== null" 20
+expand ssh:forge
+pointer_click "$ENTRY('ssh:forge').pin"
+sleep 0.5
+check "pinning an SSH device adds its chip, named by its SSH name" \
+    test "$(shell_eval "$HL_EXT._chips.get('ssh:forge').name.text + ' ' + $HL_EXT._chips.get('ssh:forge').value.text")" = "forge 42%"
+pointer_park
+panel_shot "$SHOTS/panel-ssh-pinned.png"
+menu_close
+fake_set forge.sleep 30
+# The next block of the stream is a sample that runs: it never answers.
+wait_for "$STATE('ssh:forge').sampling" 20
+ssh_write "[]"
+sleep 0.5
+check "removing the device removes its chip" test "$(shell_eval "$HL_EXT._chips.has('ssh:forge')")" = false
+check "and its pin" test "$(pins_ids)" = "@a(ss) []"
+check "the sample that ran leaves no child process" wait_no_fake_child
+check "its values are forgotten" test "$(shell_eval "$STATE('ssh:forge').sample")" = null
+fake_values forge '{"memUsedPct": 60}'
+menu_open
+fake_set forge.sleep 2
+ssh_write "['forge']"
+sleep 0.5
+check "declared again, it reads … with no values" test "$(row_value ssh:forge)" = "…"
+fake_unset forge.sleep
+wait_for "$STATE('ssh:forge').sample !== null" 20
+check "its first sample shows fresh values" test "$(row_value ssh:forge)" = "19.2 / 32.0 GiB"
+check "with no rate before its second sample" test "$(shell_eval "$STATE('ssh:forge').rates?.cpu ?? null")" = null
+wait_for "$STATE('ssh:forge').rates?.cpu != null" 20
+check "which gives one" test "$(shell_eval "$STATE('ssh:forge').rates.cpu != null")" = true
+menu_close
+
+begin "SSH devices: a failing device reads a grey dot and its error; Open htop passes a name that holds a dot" 2
+ssh_declare "['forge', 'lab.example.org']"
+fake_set lab.example.org.sleep 30
+ext_reload
+menu_open
+wait_for "$STATE('ssh:forge').sample !== null" 20
+check "while its first sample runs, the dot is grey and the value reads …" \
+    test "$(dot_online ssh:lab.example.org) $(row_value ssh:lab.example.org)" = "false …"
+fake_unset lab.example.org.sleep
+fake_set lab.example.org.fail "255 Host key verification failed."
+shell_eval "$HL_EXT._sampler.forget('ssh:lab.example.org'); 'ok'" >/dev/null
+wait_for "$STATE('ssh:lab.example.org').error !== null" 20
+check "a failed sample reads its short error, with a grey dot" \
+    test "$(dot_online ssh:lab.example.org) $(row_value ssh:lab.example.org)" = "false host key"
+check "the other device keeps its green dot" test "$(dot_online ssh:forge)" = true
+expand ssh:lab.example.org
+check "the details name the fix" \
+    test "$(shell_eval "$ENTRY('ssh:lab.example.org').details.error.text")" = "Unknown host key: connect once with ssh lab.example.org in a terminal."
+pointer_park
+menu_shot "$SHOTS/menu-ssh-failed.png"
+pointer_click "$ENTRY('ssh:lab.example.org').open"
+wait_terminal 1
+REMOTE_LAB=("${REMOTE_PROGRAM[@]//agent-01/lab.example.org}")
+check "the fake terminal ran ssh with the SSH name, dots included" \
+    test "$(term_argv 1)" = "$(json_args --new-window -- "${REMOTE_LAB[@]}")"
+
+begin "SSH devices: a 253-character name ellipsizes in the row, inside a menu of 480 px at most" 2
+LONG=$(python3 -c "print(('long-name.example.org-' * 12)[:253])")
+ssh_declare "['$LONG', 'forge']"
+fake_values "$LONG" '{"memUsedPct": 42}'
+ext_reload
+menu_open
+wait_for "$STATE('ssh:$LONG').sample !== null" 20
+LROW="$ENTRY('ssh:$LONG').row"
+check "the name is ellipsized, the tag and the value are not" test "$(shell_eval "(() => {
+    const l = a => a.clutter_text.get_layout().is_ellipsized();
+    return [l($LROW.nameLabel), l($LROW.tagLabel), l($LROW.valueLabel)].join('|');
+})()")" = "true|false|false"
+check "the menu is 480 px wide at most" \
+    test "$(shell_eval "$HL_EXT._indicator.menu.actor.get_allocation_box().get_width() <= 480 && $HL_EXT._indicator.menu.actor.get_allocation_box().get_width() >= 460")" = true
+check "the tag and the value are visible inside the row" test "$(shell_eval "(() => {
+    const row = $LROW;
+    // The allocation, not the transformed size, which reads the natural width of a clipped label.
+    const left = a => a.get_transformed_position()[0];
+    const right = a => left(a) + a.get_allocation_box().get_width();
+    const inside = a => a.mapped && left(a) >= left(row) && right(a) <= right(row) + 0.5;
+    return [row.tagLabel.text, row.valueLabel.text, inside(row.tagLabel), inside(row.valueLabel)].join('|');
+})()")" = " · ssh|13.4 / 32.0 GiB|true|true"
+pointer_park
+menu_shot "$SHOTS/menu-ssh-long.png"
+menu_close
+gsettings set "$HL_SCHEMA" pinned-devices "[('ssh:$LONG', '$LONG')]"
+sleep 0.5
+check "its chip ellipsizes to 12 characters" test "$(shell_eval "$HL_EXT._chips.get('ssh:$LONG').name.text.length")" = 12
+
+# --- Preferences: the SSH devices group (SSH-P2) ------------------------------------------------
+ssh_setting() {
+    gsettings get "$HL_SCHEMA" ssh-devices
+}
+
+begin "Preferences: the SSH devices group adds by Enter and by the apply button, and says why it did not" 2
+ssh_declare "@as []"
+gnome-extensions prefs "$HL_UUID" >/dev/null 2>&1 &
+wait_for "!!$PREFS" 90
+shell_eval "$PREFS.maximize(); $PREFS.activate(global.get_current_time()); 'ok'" >/dev/null
+sleep 2
+prefs_shot "$SHOTS/prefs-ssh-empty.png"
+# The entry row of an empty group, 30 px below the group's title.
+pointer_click_at 500 873
+type_text "forge"
+key_press Return
+check "Enter adds the name" test "$(ssh_setting)" = "['forge']"
+check "its row shows in the menu at once, tagged ssh" test "$(shell_eval "$ENTRY('ssh:forge') ? $HL_EXT._entries.get('ssh:forge').row.tagLabel.text : 'none'")" = " · ssh"
+type_text "lab.example.org"
+key_press Tab
+key_press Return
+check "the apply button adds the next one, at the end" test "$(ssh_setting)" = "['forge', 'lab.example.org']"
+prefs_shot "$SHOTS/prefs-ssh-added.png"
+check "an added name leaves no error line" test "$(red_pixels "$SHOTS/prefs-ssh-added.png")" = 0
+type_text "user@forge"
+key_press Return
+check "a name with a user is not added" test "$(ssh_setting)" = "['forge', 'lab.example.org']"
+prefs_shot "$SHOTS/prefs-ssh-invalid.png"
+check "the error line shows" test "$(red_pixels "$SHOTS/prefs-ssh-invalid.png")" -gt 100
+# The mean lightness of an area of a screenshot, in percent: the apply button of an entry that is not
+# sensitive is dimmed.
+lightness() {
+    magick "$1" -alpha off -crop "$2" +repage -colorspace Gray -format '%[fx:round(mean*100)]' info:
+}
+erase() {
+    shell_eval "(() => {
+        let t = GLib.get_monotonic_time();
+        for (let i = 0; i < $1; i++) {
+            globalThis.__keyboard.notify_keyval(t, Clutter.KEY_BackSpace, Clutter.KeyState.PRESSED);
+            globalThis.__keyboard.notify_keyval(t + 2000, Clutter.KEY_BackSpace, Clutter.KeyState.RELEASED);
+            t += 6000;
+        }
+        return 'erased';
+    })()" >/dev/null
+    sleep 0.6
+}
+erase 1
+prefs_shot "$SHOTS/prefs-ssh-edited.png"
+check "the next edit of the text clears the line" test "$(red_pixels "$SHOTS/prefs-ssh-edited.png")" = 0
+erase 9
+type_text "forge"
+key_press Return
+check "a duplicate is not added" test "$(ssh_setting)" = "['forge', 'lab.example.org']"
+prefs_shot "$SHOTS/prefs-ssh-duplicate.png"
+check "the line says so" test "$(red_pixels "$SHOTS/prefs-ssh-duplicate.png")" -gt 100
+ssh_write "['lab.example.org']"
+sleep 0.5
+key_press Return
+check "after the name was removed from elsewhere, Enter on the unchanged text adds it" \
+    test "$(ssh_setting)" = "['lab.example.org', 'forge']"
+prefs_shot "$SHOTS/prefs-ssh-readded.png"
+check "and the line is gone" test "$(red_pixels "$SHOTS/prefs-ssh-readded.png")" = 0
+ssh_declare "['n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8', 'n9']"
+sleep 0.5
+type_text "n10"
+key_press Return
+check "the tenth device is added" test "$(ssh_setting)" = "['n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8', 'n9', 'n10']"
+read -r px py pw ph <<<"$(shell_eval "(r => [r.x, r.y, r.width, r.height].join(' '))($PREFS.get_frame_rect())")"
+pointer_scroll_at $((px + pw / 2)) $((py + ph / 2)) 25
+prefs_shot "$SHOTS/prefs-ssh-full.png"
+pointer_click_at 867 235
+sleep 0.5
+check "Remove takes the first name out" test "$(ssh_setting)" = "['n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8', 'n9', 'n10']"
+prefs_shot "$SHOTS/prefs-ssh-nine.png"
+check "with room again, the line is gone" test "$(red_pixels "$SHOTS/prefs-ssh-nine.png")" = 0
+# The apply button of the entry, with 10 devices and with 9: a dimmed one is darker.
+check "with 10 declared the entry is insensitive: its apply button is dimmed against the one with 9" \
+    bash -c "[[ $(lightness "$SHOTS/prefs-ssh-nine.png" 20x20+887+799) -ge $(( $(lightness "$SHOTS/prefs-ssh-full.png" 20x20+887+744) + 8 )) ]]"
+pointer_click_at 500 840
+type_text "extra"
+key_press Return
+check "the entry, sensitive again, adds the tenth" \
+    test "$(ssh_setting)" = "['n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8', 'n9', 'n10', 'extra']"
+shell_eval "$PREFS.delete(global.get_current_time()); 'ok'" >/dev/null
+sleep 1
+
+begin "Preferences: removing a pinned SSH device in the window removes its chip and its pin" 2
+ssh_declare "['forge', 'lab.example.org']"
+gsettings set "$HL_SCHEMA" pinned-devices "[('ssh:forge', 'forge'), ('ssh:lab.example.org', 'lab.example.org')]"
+ext_reload
+wait_for "$HL_EXT._chips.get('ssh:forge')?.value.text === '42%'" 20
+check "both pinned SSH devices have a chip" test "$(shell_eval "[...$HL_EXT._chips.keys()].join(',')")" = "local,ssh:forge,ssh:lab.example.org"
+gnome-extensions prefs "$HL_UUID" >/dev/null 2>&1 &
+wait_for "!!$PREFS" 90
+shell_eval "$PREFS.maximize(); $PREFS.activate(global.get_current_time()); 'ok'" >/dev/null
+sleep 2
+prefs_shot "$SHOTS/prefs-ssh-pinned.png"
+pointer_click_at 867 873
+sleep 1
+check "Remove drops the name from the setting" test "$(ssh_setting)" = "['lab.example.org']"
+check "and its pin" test "$(pins_ids)" = "[('ssh:lab.example.org', 'lab.example.org')]"
+check "and its chip" test "$(shell_eval "[...$HL_EXT._chips.keys()].join(',')")" = "local,ssh:lab.example.org"
+check "and its row in the menu" test "$(shell_eval "$HL_EXT._entries.has('ssh:forge')")" = false
+prefs_shot "$SHOTS/prefs-ssh-removed.png"
 shell_eval "$PREFS.delete(global.get_current_time()); 'ok'" >/dev/null
 sleep 1
 

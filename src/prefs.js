@@ -3,7 +3,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
-import {normalizePins} from './devices.js';
+import {addSshDevice, MAX_SSH_DEVICES, normalizePins, normalizeSshDevices} from './devices.js';
 import {automaticTerminal, chooseTerminal, terminalHint} from './terminal.js';
 import {terminalEnvironment} from './terminal-env.js';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
@@ -64,6 +64,87 @@ function pinnedGroup(settings) {
         rows.forEach(row => group.add(row));
     };
     const id = settings.connect('changed::pinned-devices', build);
+    group.connect('destroy', () => settings.disconnect(id));
+    build();
+    return group;
+}
+
+// The line under the entry of the SSH devices group, by what stops a name.
+const SSH_ENTRY_MESSAGES = {
+    invalid: 'Letters, digits, - and . only. Put a user or a port in ~/.ssh/config.',
+    duplicate: 'Already in the list.',
+    full: `At most ${MAX_SSH_DEVICES} devices.`,
+};
+
+/**
+ * The SSH devices: one row each with a Remove button, the entry that adds one, and the line that
+ * says why a name was not added. The group only writes `ssh-devices`: the extension reacts to it.
+ * It is rebuilt whenever the key changes, from here or elsewhere.
+ */
+function sshGroup(settings) {
+    const group = new Adw.PreferencesGroup({
+        title: 'SSH devices',
+        // The description is markup: the angle brackets of the text are escaped.
+        description: GLib.markup_escape_text(
+            'Devices reached with ssh <name>, outside Tailscale. The path to each one comes from your ~/.ssh/config.',
+            -1),
+    });
+    // One list holding the device rows, the entry, and the line, so the device rows come and go
+    // before the entry, which stays where it is and keeps the focus.
+    const list = new Gtk.ListBox({selection_mode: Gtk.SelectionMode.NONE});
+    list.add_css_class('boxed-list');
+    group.add(list);
+    const entry = new Adw.EntryRow({title: 'Add a device', show_apply_button: true});
+    // A row of the list, so the line sits in its card under the entry.
+    const message = new Adw.ActionRow({title_lines: 0, use_markup: false, visible: false});
+    message.add_css_class('error');
+    list.append(entry);
+    list.append(message);
+    let rows = [];
+    // Why the last submission added nothing; cleared by the next edit of the text.
+    let notice = null;
+    const names = () => normalizeSshDevices(settings.get_strv('ssh-devices'));
+    // The entry and the line, which follow the number of devices and the last submission.
+    const refresh = () => {
+        const full = names().length >= MAX_SSH_DEVICES;
+        entry.sensitive = !full;
+        const text = full ? SSH_ENTRY_MESSAGES.full : notice && SSH_ENTRY_MESSAGES[notice];
+        message.visible = !!text;
+        message.title = text || '';
+    };
+    const build = () => {
+        rows.forEach(row => list.remove(row));
+        rows = names().map((name, index) => {
+            const row = new Adw.ActionRow({title: name, use_markup: false});
+            const remove = new Gtk.Button({label: 'Remove', valign: Gtk.Align.CENTER});
+            remove.connect('clicked', () => settings.set_strv('ssh-devices', names().filter(n => n !== name)));
+            row.add_suffix(remove);
+            list.insert(row, index);
+            return row;
+        });
+        refresh();
+    };
+    // <Enter> emits `apply` while the apply button shows, and `entry-activated` otherwise.
+    const submit = () => {
+        const result = addSshDevice(settings.get_strv('ssh-devices'), entry.text);
+        if (result.ignored)
+            return;
+        notice = result.error ?? null;
+        if (result.names) {
+            entry.text = '';
+            settings.set_strv('ssh-devices', result.names);
+        }
+        refresh();
+    };
+    entry.connect('apply', submit);
+    entry.connect('entry-activated', submit);
+    entry.connect('changed', () => {
+        if (notice === null)
+            return;
+        notice = null;
+        refresh();
+    });
+    const id = settings.connect('changed::ssh-devices', build);
     group.connect('destroy', () => settings.disconnect(id));
     build();
     return group;
@@ -137,6 +218,8 @@ export default class HostswatchPreferences extends ExtensionPreferences {
         page.add(thresholds);
 
         page.add(terminalGroup(settings));
+
+        page.add(sshGroup(settings));
 
         page.add(pinnedGroup(settings));
 

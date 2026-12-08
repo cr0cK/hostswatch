@@ -96,9 +96,22 @@ export class CommandRunner {
         return this._override ?? seconds;
     }
 
-    /** The absolute path of a program on PATH, or null. */
+    /**
+     * The absolute path of a program on PATH, or null. HOSTSWATCH_COMMAND_PATH, when set, replaces
+     * PATH (the headless runs point it at a directory of fakes, so the host's own `tailscale` is
+     * never found).
+     */
     static find(program) {
-        return GLib.find_program_in_path(program);
+        const searchPath = GLib.getenv('HOSTSWATCH_COMMAND_PATH');
+        if (searchPath === null)
+            return GLib.find_program_in_path(program);
+        for (const directory of searchPath.split(':').filter(Boolean)) {
+            const path = GLib.canonicalize_filename(program, directory);
+            const executable = GLib.file_test(path, GLib.FileTest.IS_EXECUTABLE);
+            if (executable && !GLib.file_test(path, GLib.FileTest.IS_DIR))
+                return path;
+        }
+        return null;
     }
 
     start(argv, timeoutSeconds) {

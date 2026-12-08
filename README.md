@@ -2,13 +2,15 @@
 
 A GNOME Shell extension that keeps the memory of your machines in sight from the top bar. It
 reads CPU, memory, disk, and network from `/proc` on this device and, over SSH, on the Linux
-devices of your [Tailscale](https://tailscale.com) network, with nothing to install on them. A
-device's chip turns amber, then red, before memory pressure takes it down.
+devices of your [Tailscale](https://tailscale.com) network and on any machine you reach with
+`ssh`, with nothing to install on them. A device's chip turns amber, then red, before memory pressure takes it down.
 
 ![The top bar chip at a normal, warning, and critical level](docs/screenshots/top-bar.png)
 
-Requires GNOME Shell 49, 50, or 51 on Linux. For other devices: the `tailscale` CLI, and an SSH
-login by key to each device, by its short name (MagicDNS on, so `ssh nas` works).
+Requires GNOME Shell 49, 50, or 51 on Linux. For other devices: an SSH login by key to each one,
+and either the `tailscale` CLI, which lists the devices of your tailnet by their short name
+(MagicDNS on, so `ssh nas` works), or the devices declared in the preferences (see
+[SSH devices](#ssh-devices)). Hostswatch works without Tailscale at all.
 
 ## What it shows
 
@@ -20,7 +22,7 @@ login by key to each device, by its short name (MagicDNS on, so `ssh nas` works)
   that do not fit the top bar fold into a `+N` chip, which turns red when one of them is
   critical.
 - **Menu**: every device of the tailnet, this device first (tagged `this device`), then the pinned
-  ones. Click a chip to open the menu on its device; click a row to see its details, with the
+  ones, and the [SSH devices](#ssh-devices) you declared (tagged `ssh`). Click a chip to open the menu on its device; click a row to see its details, with the
   action line under them: <kbd>Down</kbd> from the row, then <kbd>Left</kbd> and <kbd>Right</kbd>
   reach its actions from the keyboard.
 
@@ -67,7 +69,7 @@ convention, and `htop` is the program you opened: it may save its own settings o
 ## Preferences
 
 Show this device in the top bar, the refresh interval (5 s by default), the four thresholds, the
-terminal that Open htop runs in, and the pinned devices.
+terminal that Open htop runs in, the SSH devices, and the pinned devices.
 
 ![The preferences window](docs/screenshots/preferences.png)
 
@@ -87,6 +89,32 @@ repository root.
 
 Then log out and back in (Wayland), and enable it with `gnome-extensions enable
 hostswatch@cr0ck.github.io`.
+
+## SSH devices
+
+A machine that Tailscale does not list, or that the tailnet cannot reach at the moment but your
+own SSH setup can (over the local network, through a jump host), is declared in the preferences,
+in **SSH devices**, by the name you give `ssh`: an alias of your `~/.ssh/config` or a host name,
+such as `forge` or `nas.home.example.org`. Letters, digits, `-`, and `.` only; the case is kept,
+and at most 10 devices. A user, a port, a key, or a jump host goes in a `~/.ssh/config` entry,
+whose `Host` is then the name: Hostswatch stores only the names you typed.
+
+![The SSH devices group of the preferences, with a name it did not accept](docs/screenshots/preferences-ssh.png)
+
+An SSH device is sampled, pinned, and shown like a tailnet device, and its row is tagged `ssh`
+(`forge · ssh`). Its dot is green after a successful sample, and grey before its first one and
+while the last one failed: Hostswatch has no other source for whether it is up. A device that is
+in the tailnet and also declared shows two rows. Adding a device does not test it: its first
+sample shows any error in the menu, and `host key` says to connect once with `ssh <name>` in a
+terminal. Without the `tailscale` CLI, the menu shows no Tailscale status line as long as an SSH
+device is declared.
+
+![The menu with SSH devices](docs/screenshots/menu-ssh.png)
+
+To check a device for real before you rely on it, run `scripts/ssh-check.sh <name>` from a
+checkout: in one `ssh` session, with the options of a sample and no shared connection, it reads
+the memory used from `free -b` and from the collection script, and fails when they differ by more
+than one percentage point or `ssh` fails. It prints nothing of what `ssh` resolves the name to.
 
 ## SSH
 

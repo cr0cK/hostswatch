@@ -49,6 +49,9 @@
 /* Menu. */
 .hostswatch-menu {
   min-width: 380px;
+  /* The menu is 480 px wide at most: its content, less the 14 px of padding and border the Shell's
+     theme gives it. */
+  max-width: 466px;
 }
 .hostswatch-row {
   spacing: 8px;

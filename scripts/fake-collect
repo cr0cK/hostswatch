@@ -3,16 +3,20 @@
 
 Called in place of `sh` (HOSTSWATCH_LOCAL_COMMAND) as `fake-collect -c <script>`, it answers for
 the target `local`. Called as `ssh <options> <name> <command>` (when linked as `ssh`), it answers
-for the target <name>; when the command is the stream wrapper (`exec sh -c '<loop>' hostswatch
+for the target <name>; when the command is the one of scripts/ssh-check.sh (`exec sh -c 'LC_ALL=C
+free -b ...'`), it prints `free -b` from the same values, `@@free-end`, then one sample; when the
+command is the stream wrapper (`exec sh -c '<loop>' hostswatch
 <interval>`), it keeps answering, a sample every <interval> seconds, as the loop does. It never
-runs the script: it prints a synthetic sample built from $HOSTSWATCH_FAKE_DIR/<target>.json, whose
+runs the script (a name of more than 100 characters answers as the target `long`, since its files
+could not be named after it): it prints a synthetic sample built from $HOSTSWATCH_FAKE_DIR/<target>.json, whose
 counters grow on each sample so rates read as set. The control files are read again before each
 sample of a stream, so a scenario can make a running stream sleep, fail, or print bad output.
 
 Files in $HOSTSWATCH_FAKE_DIR, all optional:
   <target>.json   the device's values; keys and defaults are in DEFAULTS below. `processes` holds
                   the raw lines of the `ps` section, printed as they are, so a BusyBox-style
-                  `12.3m` or a non-ASCII name goes through the real parser
+                  `12.3m` or a non-ASCII name goes through the real parser; `freeUsedPct` is
+                  what `free -b` reads for scripts/ssh-check.sh, `memUsedPct` by default
   <target>.sleep  seconds to sleep before answering
   <target>.fail   "<exit code> <stderr text>": print the text on stderr and exit with the code
   <target>.hold   when present, leave a background child holding stdout open for 60 s
@@ -30,6 +34,7 @@ import sys
 import time
 
 GIB = 1024 ** 3
+LONG_NAME = 100
 DEFAULTS = {
     'memTotalGiB': 32,
     'memUsedPct': 42,
@@ -66,6 +71,9 @@ def main():
     if os.path.basename(sys.argv[0]) == 'ssh':
         # ssh <options> <name> <command>: the name is the last argument but one.
         target = args[-2] if len(args) >= 2 else 'unknown'
+        # A name too long for a file name answers as `long`: its files are long.json and so on.
+        if len(target) > LONG_NAME:
+            target = 'long'
     else:
         target = 'local'
     path = lambda suffix: os.path.join(directory, target + suffix)
@@ -83,10 +91,23 @@ def main():
             answer(path, target)
             sys.stdout.flush()
             time.sleep(interval)
-    answer(path, target)
+    answer(path, target, command.startswith("exec sh -c 'LC_ALL=C free -b"))
 
 
-def answer(path, target):
+def free_text(v):
+    """The output of `free -b` for the values: the memory used it reads is freeUsedPct."""
+    total = int(v['memTotalGiB'] * GIB)
+    pct = v.get('freeUsedPct', v['memUsedPct'])
+    available = int(total * (1 - pct / 100))
+    swap = int(v['swapTotalGiB'] * GIB)
+    return '\n'.join([
+        '               total        used        free      shared  buff/cache   available',
+        'Mem:     %12d %11d %11d %11d %11d %11d' % (total, total - available, 1000, 0, 0, available),
+        'Swap:    %12d %11d %11d' % (swap, 0, swap),
+    ]) + '\n'
+
+
+def answer(path, target, with_free=False):
     """Prints one sample for the target, or fails as its control files say."""
     if os.path.exists(path('.sleep')):
         time.sleep(float(open(path('.sleep')).read().strip() or 0))
@@ -111,6 +132,8 @@ def answer(path, target):
         count = int(open(path('.state')).read().strip() or 0)
     with open(path('.state'), 'w') as state:
         state.write(str(count + 1))
+    if with_free:
+        print(free_text(values) + '@@free-end')
     print(sample(values, count), end='')
 
 
