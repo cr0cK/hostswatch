@@ -25,7 +25,7 @@ and either the `tailscale` CLI, which lists the devices of your tailnet by their
   ones, and the [SSH devices](#ssh-devices) you declared (tagged `ssh`). Click a chip to open the menu on its device; click a row to see its details, with the
   action line under them: <kbd>Down</kbd> from the row, then <kbd>Left</kbd> and <kbd>Right</kbd>
   reach its actions from the keyboard. When <kbd>Up</kbd> or <kbd>Down</kbd> moves the focus to
-  another row, the list scrolls to show it.
+  another row, the list scrolls as needed to bring it into view.
 
 | Line | Value |
 |---|---|
