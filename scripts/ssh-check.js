@@ -33,7 +33,8 @@ export function freeUsedPercent(text) {
         return null;
     const total = Number(match[1]);
     const available = Number(match[2]);
-    return total > 0 && available <= total ? (total - available) / total * 100 : null;
+    const usable = Number.isFinite(total) && total > 0 && available <= total;
+    return usable ? (total - available) / total * 100 : null;
 }
 
 function main(name) {
@@ -49,8 +50,11 @@ function main(name) {
         encoding: 'utf8', timeout: TIME_LIMIT_MS, stdio: ['ignore', 'pipe', 'pipe'],
     });
     if (run.error) {
-        const result = run.error.code === 'ENOENT' ? {missing: true} : {timedOut: run.error.code === 'ETIMEDOUT'};
-        fail(`FAIL: ${sampleError(result, name, true).long}`);
+        if (run.error.code === 'ENOENT')
+            fail(`FAIL: ${sampleError({missing: true}, name, true).long}`);
+        if (run.error.code === 'ETIMEDOUT')
+            fail(`FAIL: ssh did not answer in ${TIME_LIMIT_MS / 1000} s.`);
+        fail(`FAIL: ssh could not start (${run.error.code}).`);
     }
     if (run.status !== 0) {
         const error = sampleError({exitCode: run.status ?? -1, stderr: run.stderr}, name, true);
@@ -67,6 +71,8 @@ function main(name) {
     const memory = sample ? memoryUsed(sample) : null;
     if (!memory)
         fail('FAIL: the collection script printed no sample Hostswatch can read.');
+    if (!Number.isFinite(memory.percent))
+        fail('FAIL: the collection script printed no usable memory reading.');
     const gap = Math.abs(memory.percent - reference);
     console.log(`Hostswatch reads ${memory.percent.toFixed(1)}% of memory used on ${name}.`);
     console.log(`free -b reads ${reference.toFixed(1)}% (MemTotal - MemAvailable).`);
