@@ -1499,10 +1499,10 @@ wait_for "$STATE('ssh:$LONG').sample !== null" 20
 LROW="$ENTRY('ssh:$LONG').row"
 # A short list, so that it scrolls and its scrollbar takes a strip of the scroll view.
 shell_eval "$HL_EXT._scroll.style = 'max-height: 150px;'; 'ok'" >/dev/null
-sleep 0.5
+wait_for "$HL_EXT._scroll.vscrollbar_visible" 10
 shell_eval "$HL_EXT._scrollTo($LROW); 'ok'" >/dev/null
 sleep 0.5
-check "the list scrolls, with its scrollbar shown" test "$(shell_eval "$HL_EXT._scroll.vscrollbar_visible")" = true
+check "the list scrolls, with a scrollbar that takes its own strip" test "$(shell_eval "$HL_EXT._scroll.vscrollbar_visible && !$HL_EXT._scroll.overlay_scrollbars")" = true
 check "the name is ellipsized, the tag and the value are not" test "$(shell_eval "(() => {
     const l = a => a.clutter_text.get_layout().is_ellipsized();
     return [l($LROW.nameLabel), l($LROW.tagLabel), l($LROW.valueLabel)].join('|');
