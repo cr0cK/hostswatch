@@ -1571,10 +1571,13 @@ wait_for "$HL_EXT._scroll.vscrollbar_visible" 10
 shell_eval "$HL_EXT._scrollTo($LROW); 'ok'" >/dev/null
 sleep 0.5
 check "the list scrolls, with a scrollbar that takes its own strip" test "$(shell_eval "$HL_EXT._scroll.vscrollbar_visible && !$HL_EXT._scroll.overlay_scrollbars")" = true
-check "the name is ellipsized, the tag and the value are not" test "$(shell_eval "(() => {
+# is_ellipsized() is also true for a start or a middle ellipsis: the mode must be END as well.
+check "the name is ellipsized at its end, the tag and the value are not" test "$(shell_eval "(() => {
+    const Pango = imports.gi.Pango;
     const l = a => a.clutter_text.get_layout().is_ellipsized();
-    return [l($LROW.nameLabel), l($LROW.tagLabel), l($LROW.valueLabel)].join('|');
-})()")" = "true|false|false"
+    const end = a => a.clutter_text.get_layout().get_ellipsize() === Pango.EllipsizeMode.END;
+    return [l($LROW.nameLabel), end($LROW.nameLabel), l($LROW.tagLabel), l($LROW.valueLabel)].join('|');
+})()")" = "true|true|false|false"
 check "the menu is 480 px wide at most" \
     test "$(shell_eval "$HL_EXT._indicator.menu.actor.get_allocation_box().get_width() <= 480 && $HL_EXT._indicator.menu.actor.get_allocation_box().get_width() >= 460")" = true
 check "the tag and the value are visible inside the list, which is what clips them" test "$(shell_eval "(() => {
