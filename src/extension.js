@@ -925,8 +925,10 @@ export default class HostswatchExtension extends Extension {
         if (owner && this._indicator.menu.isOpen) {
             const usable = focused.mapped && focused.reactive && focused.can_focus;
             const target = usable ? focused : owner.row;
-            if (target !== global.stage.get_key_focus())
+            if (target !== global.stage.get_key_focus()) {
                 target.grab_key_focus();
+                this._queueScrollToFocus();
+            }
         }
         if (this._scrollToFocus) {
             this._scrollToFocus = false;

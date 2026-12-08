@@ -444,7 +444,8 @@ begin "Rows: no pin button, and this device's row reads its name then a dim tag"
 ext_reload
 menu_open
 wait_for "$STATE('nDEV2').sample !== null" 20
-check "no row has a pin button" test "$(shell_eval "[...$HL_EXT._entries.values()].some(e => 'pinButton' in e.row)")" = false
+check "no row holds a button" test "$(shell_eval "[...$HL_EXT._entries.values()]
+    .some(e => e.row.get_children().some(c => c instanceof imports.gi.St.Button))")" = false
 check "this device's row reads <name> · this device" \
     test "$(shell_eval "[$ROW.nameLabel.text, $ROW.tagLabel.text].join('')")" = "atlas · this device"
 check "the tag is dim" test "$(shell_eval "$ROW.tagLabel.opacity")" = 170
@@ -529,8 +530,9 @@ check "the device moved up the list: nas is now right after this device" \
 check "and its row, details, and action line moved with it" test "$(shell_eval "(() => {
     const children = $HL_EXT._list.box.get_children();
     const index = id => children.indexOf($ENTRY(id).row);
-    return [index('nDEV2'), children.indexOf($ENTRY('nDEV2').actions) - index('nDEV2'), index('nDEV1') - index('nDEV2')].join('|');
-})()")" = "3|2|3"
+    return [index('nDEV2'), children.indexOf($ENTRY('nDEV2').details.item) - index('nDEV2'),
+        children.indexOf($ENTRY('nDEV2').actions) - index('nDEV2'), index('nDEV1') - index('nDEV2')].join('|');
+})()")" = "3|1|2|3"
 check "a chip shows for it" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = true
 check "the focused action is inside the scrolled list" test "$(shell_eval "(() => {
     const [, vt] = $HL_EXT._scroll.get_transformed_position();
@@ -577,6 +579,10 @@ check "pinned elsewhere until the top bar is full, it reads Top bar full and the
     test "$(shell_eval "[$ENTRY('nDEV3').pin.caption.text, global.stage.get_key_focus() === $ENTRY('nDEV3').row].join('|')")" = "Top bar full (5 pinned)|true"
 gsettings reset "$HL_SCHEMA" pinned-devices
 sleep 0.5
+terminals_set
+shell_eval "$HL_EXT._terminal = $HL_EXT._chooseTerminal(); $HL_EXT._render(); 'ok'" >/dev/null
+key_press Down
+check "with no terminal, Down from the row skips Open htop and lands on the pin action" focus_is "$ENTRY('nDEV3').pin"
 
 begin "Pinning: a device that goes offline while its action has the focus hands the focus to its row" 2
 ext_reload
