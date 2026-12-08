@@ -340,6 +340,7 @@ export default class HostswatchExtension extends Extension {
         this._menuOpen = false;
         this._renderId = 0;
         this._scrollId = 0;
+        this._scrollIfMoved = null;
         this._scrollToFocus = false;
         this._sampler = new Sampler({
             collect: id => this._collect(id),
@@ -392,6 +393,7 @@ export default class HostswatchExtension extends Extension {
         if (this._scrollId)
             global.stage.disconnect(this._scrollId);
         this._scrollId = 0;
+        this._scrollIfMoved = null;
         // Destroying the sampler turns every reply still in flight into a no-op, and the runner
         // kills the processes themselves.
         this._sampler?.destroy();
@@ -923,6 +925,7 @@ export default class HostswatchExtension extends Extension {
         const listed = new Set(devices.map(d => d.id));
         // A device that leaves the list while its row or action has the focus takes it along.
         const focusedBefore = global.stage.get_key_focus();
+        const focusTopBefore = this._listOffset(focusedBefore);
         let focusLost = false;
         for (const [id, entry] of this._entries) {
             if (!listed.has(id)) {
@@ -965,22 +968,41 @@ export default class HostswatchExtension extends Extension {
         if (this._scrollToFocus) {
             this._scrollToFocus = false;
             this._queueScrollToFocus();
+        } else if (focusTopBefore !== null && this._indicator.menu.isOpen) {
+            // Content above the focus changed height (a first sample, a pin): follow the focus,
+            // but leave a list the pointer scrolled alone while the focus stays where it was.
+            this._queueScrollToFocus({actor: focusedBefore, top: focusTopBefore});
         }
+    }
+
+    /** The top of an actor of the list, relative to the list's content, or null when it is not in it. */
+    _listOffset(actor) {
+        if (!actor || !this._list?.actor.contains(actor))
+            return null;
+        return actor.get_transformed_position()[1] - this._list.actor.get_transformed_position()[1];
     }
 
     /**
      * Scrolls the list to the focused action once the move has been laid out: St.ScrollView does
      * not follow the focus by itself.
      */
-    _queueScrollToFocus() {
-        if (this._scrollId)
+    _queueScrollToFocus(movedFrom = null) {
+        // A request that scrolls whatever happens wins over one that waits for a move.
+        if (this._scrollId) {
+            if (movedFrom === null)
+                this._scrollIfMoved = null;
             return;
+        }
+        this._scrollIfMoved = movedFrom;
         // After the next update, so the layout of the move is done when the positions are read.
         this._scrollId = global.stage.connect('after-update', () => {
             global.stage.disconnect(this._scrollId);
             this._scrollId = 0;
             const focused = global.stage.get_key_focus();
-            if (focused && this._list?.actor.contains(focused))
+            const ifMoved = this._scrollIfMoved;
+            this._scrollIfMoved = null;
+            if (focused && this._list?.actor.contains(focused)
+                && (!ifMoved || (focused === ifMoved.actor && this._listOffset(focused) !== ifMoved.top)))
                 this._scrollTo(focused);
         });
         this._list.actor.queue_relayout();
