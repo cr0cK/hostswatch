@@ -1288,11 +1288,15 @@ dot_online() {
 status_text() {
     shell_eval "$HL_EXT._statusItem.visible ? $HL_EXT._statusLabel.text : 'hidden'"
 }
-# Waits until the shell has no fake-collect child, for up to 6 seconds.
-wait_no_fake_child() {
+# The fake runs as `ssh`, so its command line holds the options of a sample, not its own name.
+ssh_child_running() {
+    pgrep -P "$HL_SHELL_PID" -f 'BatchMode=yes' >/dev/null
+}
+# Waits until the shell has no ssh child, for up to 6 seconds.
+wait_no_ssh_child() {
     local _
     for _ in $(seq 30); do
-        fake_child_running || return 0
+        ssh_child_running || return 0
         sleep 0.2
     done
     return 1
@@ -1434,11 +1438,12 @@ menu_close
 fake_set forge.sleep 30
 # The next block of the stream is a sample that runs: it never answers.
 wait_for "$STATE('ssh:forge').sampling" 20
+check "its stream runs as an ssh child of the shell" ssh_child_running
 ssh_write "[]"
 sleep 0.5
 check "removing the device removes its chip" test "$(shell_eval "$HL_EXT._chips.has('ssh:forge')")" = false
 check "and its pin" test "$(pins_ids)" = "@a(ss) []"
-check "the sample that ran leaves no child process" wait_no_fake_child
+check "the sample that ran leaves no child process" wait_no_ssh_child
 check "its values are forgotten" test "$(shell_eval "$STATE('ssh:forge').sample")" = null
 fake_values forge '{"memUsedPct": 60}'
 menu_open

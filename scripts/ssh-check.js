@@ -56,7 +56,10 @@ function main(name) {
         const error = sampleError({exitCode: run.status ?? -1, stderr: run.stderr}, name, true);
         fail(`FAIL: ssh failed: ${SAFE_KINDS.includes(error.short) ? error.long : error.short}.`);
     }
-    const [freeText, sampleText] = run.stdout.split(`${FREE_END}\n`);
+    // The first line that is the marker: a later line may end with it (a mount named so).
+    const marker = new RegExp(`^${FREE_END}$`, 'm').exec(run.stdout);
+    const freeText = marker ? run.stdout.slice(0, marker.index) : run.stdout;
+    const sampleText = marker ? run.stdout.slice(marker.index + marker[0].length + 1) : undefined;
     const reference = freeUsedPercent(freeText);
     if (reference === null)
         fail('FAIL: no usable `free -b` reading.');

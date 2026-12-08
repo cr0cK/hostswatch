@@ -79,6 +79,13 @@ test('the check fails when the readings differ by more than one point', () => {
     assert.equal(exact.status, 0, 'a gap of exactly one point passes');
 });
 
+test('a mount whose name ends like the marker does not cut the sample', () => {
+    const values = {memUsedPct: 42, filesystems: [['/dev/sda1', '/mnt/snapshot@@free-end', 100, 40]]};
+    const run = check('forge', {'forge.json': JSON.stringify(values)});
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /PASS/);
+});
+
 test('the check fails when ssh fails, and prints nothing of what ssh resolved', () => {
     const run = check('forge', {'forge.fail': '255 ssh: connect to host 100.64.9.9 port 22: Connection refused'});
     assert.equal(run.status, 1);
