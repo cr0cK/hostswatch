@@ -340,6 +340,7 @@ export default class HostswatchExtension extends Extension {
         this._menuOpen = false;
         this._renderId = 0;
         this._scrollId = 0;
+        this._scrollIfMoved = null;
         this._scrollToFocus = false;
         this._sampler = new Sampler({
             collect: id => this._collect(id),
@@ -969,7 +970,8 @@ export default class HostswatchExtension extends Extension {
         } else if (focusTopBefore !== null && this._indicator.menu.isOpen) {
             // Content above the focus changed height (a first sample, a pin): follow the focus,
             // but leave a list the pointer scrolled alone while the focus stays where it was.
-            this._queueScrollToFocus(focusTopBefore);
+            this._queueScrollToFocus(
+                focusTopBefore === null ? null : {actor: focusedBefore, top: focusTopBefore});
         }
     }
 
@@ -985,15 +987,21 @@ export default class HostswatchExtension extends Extension {
      * not follow the focus by itself.
      */
     _queueScrollToFocus(movedFrom = null) {
-        if (this._scrollId)
+        // A request that scrolls whatever happens wins over one that waits for a move.
+        if (this._scrollId) {
+            if (movedFrom === null)
+                this._scrollIfMoved = null;
             return;
+        }
+        this._scrollIfMoved = movedFrom;
         // After the next update, so the layout of the move is done when the positions are read.
         this._scrollId = global.stage.connect('after-update', () => {
             global.stage.disconnect(this._scrollId);
             this._scrollId = 0;
             const focused = global.stage.get_key_focus();
             if (focused && this._list?.actor.contains(focused)
-                && (movedFrom === null || this._listOffset(focused) !== movedFrom))
+                && (!this._scrollIfMoved || (focused === this._scrollIfMoved.actor
+                    && this._listOffset(focused) !== this._scrollIfMoved.top)))
                 this._scrollTo(focused);
         });
         this._list.actor.queue_relayout();
