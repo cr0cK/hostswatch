@@ -911,7 +911,10 @@ export default class HostswatchExtension extends Extension {
     }
 
     _renderMenu() {
-        const statusText = statusLine(this._status, this._sshNames().length);
+        const sshCount = this._sshNames().length;
+        // The menu is 480 px wide at most once SSH devices are declared, as their names may be long.
+        setStyleClass(this._indicator.menu.box, 'hostswatch-capped', sshCount > 0);
+        const statusText = statusLine(this._status, sshCount);
         this._statusItem.visible = statusText !== null;
         this._statusLabel.text = statusText ?? '';
         const devices = this._devices();

@@ -1261,8 +1261,16 @@ mkdir -p "$SSH_ONLY" "$GONE_BIN"
 ln -s "$HL_ROOT/scripts/fake-collect" "$SSH_ONLY/ssh"
 ln -s "$HL_ROOT/scripts/fake-collect" "$GONE_BIN/ssh"
 ln -s "$HL_ROOT/scripts/fake-tailscale" "$GONE_BIN/tailscale"
+# Sets the directory the extension finds ssh and tailscale in, and makes sure the shell took it.
 use_commands() {
-    shell_eval "GLib.setenv('HOSTSWATCH_COMMAND_PATH', '$1', true); 'ok'" >/dev/null
+    local _
+    for _ in 1 2 3 4 5; do
+        shell_eval "GLib.setenv('HOSTSWATCH_COMMAND_PATH', '$1', true); 'ok'" >/dev/null
+        [[ $(shell_eval "GLib.getenv('HOSTSWATCH_COMMAND_PATH')") == "$1" ]] && return 0
+        sleep 1
+    done
+    echo "The shell did not take HOSTSWATCH_COMMAND_PATH=$1"
+    HL_FAILURES=$((HL_FAILURES + 1))
 }
 ssh_declare() {
     gsettings set "$HL_SCHEMA" ssh-devices "$1"
@@ -1295,6 +1303,8 @@ use_commands "$SSH_ONLY"
 ssh_declare "['forge', 'lab.example.org']"
 fake_values forge '{"memUsedPct": 42}'
 fake_values lab.example.org '{"memUsedPct": 91}'
+# The calls of the instance that begin started, with tailscale on its path, are not this one's.
+sleep 1
 : >"$HOSTSWATCH_FAKE_DIR/calls.log"
 ext_reload
 menu_open
@@ -1335,6 +1345,10 @@ shell_eval "$HL_EXT._readStatus(); 'ok'" >/dev/null
 wait_for "$HL_EXT._status.missing === true" 20
 check "the tailnet devices are forgotten, the SSH device stays listed" \
     test "$(shell_eval "$HL_EXT._devices().map(d => d.name).join(',')")" = "atlas,forge"
+check "the tailnet devices lose their values and their stream" \
+    test "$(shell_eval "$STATE('nDEV2').sample")" = null
+check "no ssh child of the tailnet device is left" bash -c "
+    for _ in \$(seq 30); do pgrep -P $HL_SHELL_PID -f ' nas exec sh' >/dev/null || exit 0; sleep 0.2; done; exit 1"
 check "a start that fails with a missing executable hides the line while an SSH device is declared" \
     test "$(status_text)" = hidden
 ssh_declare "@as []"
@@ -1469,7 +1483,7 @@ check "the fake terminal ran ssh with the SSH name, dots included" \
 begin "SSH devices: a 253-character name ellipsizes in the row, inside a menu of 480 px at most" 2
 LONG=$(python3 -c "print(('long-name.example.org-' * 12)[:253])")
 ssh_declare "['$LONG', 'forge']"
-fake_values "$LONG" '{"memUsedPct": 42}'
+fake_values long '{"memUsedPct": 42}'
 ext_reload
 menu_open
 wait_for "$STATE('ssh:$LONG').sample !== null" 20
@@ -1550,6 +1564,8 @@ key_press Return
 check "a duplicate is not added" test "$(ssh_setting)" = "['forge', 'lab.example.org']"
 prefs_shot "$SHOTS/prefs-ssh-duplicate.png"
 check "the line says so" test "$(red_pixels "$SHOTS/prefs-ssh-duplicate.png")" -gt 100
+check "and it reads another text than the error of an invalid name" \
+    test "$(diff_pixels "$SHOTS/prefs-ssh-invalid.png" "$SHOTS/prefs-ssh-duplicate.png" 576x50+352+983)" -gt 100
 ssh_write "['lab.example.org']"
 sleep 0.5
 key_press Return
@@ -1565,6 +1581,13 @@ check "the tenth device is added" test "$(ssh_setting)" = "['n1', 'n2', 'n3', 'n
 read -r px py pw ph <<<"$(shell_eval "(r => [r.x, r.y, r.width, r.height].join(' '))($PREFS.get_frame_rect())")"
 pointer_scroll_at $((px + pw / 2)) $((py + ph / 2)) 25
 prefs_shot "$SHOTS/prefs-ssh-full.png"
+# The entry takes neither the focus nor the text: its row looks the same after a click and keys.
+pointer_click_at 500 786
+type_text "zz"
+prefs_shot "$SHOTS/prefs-ssh-full-typed.png"
+check "with 10 declared, the entry takes no text" \
+    test "$(diff_pixels "$SHOTS/prefs-ssh-full.png" "$SHOTS/prefs-ssh-full-typed.png" 576x60+352+722)" = 0
+check "and adds nothing" test "$(ssh_setting)" = "['n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8', 'n9', 'n10']"
 pointer_click_at 867 235
 sleep 0.5
 check "Remove takes the first name out" test "$(ssh_setting)" = "['n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8', 'n9', 'n10']"

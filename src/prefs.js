@@ -107,6 +107,9 @@ function sshGroup(settings) {
     // The entry and the line, which follow the number of devices and the last submission.
     const refresh = () => {
         const full = names().length >= MAX_SSH_DEVICES;
+        // A full list says so, and clears the line of the last submission.
+        if (full)
+            notice = null;
         entry.sensitive = !full;
         const text = full ? SSH_ENTRY_MESSAGES.full : notice && SSH_ENTRY_MESSAGES[notice];
         message.visible = !!text;
@@ -130,10 +133,9 @@ function sshGroup(settings) {
         if (result.ignored)
             return;
         notice = result.error ?? null;
-        if (result.names) {
+        // A key that cannot be written keeps the text, so nothing the user typed is lost.
+        if (result.names && settings.set_strv('ssh-devices', result.names))
             entry.text = '';
-            settings.set_strv('ssh-devices', result.names);
-        }
         refresh();
     };
     entry.connect('apply', submit);

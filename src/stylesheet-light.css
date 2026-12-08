@@ -49,8 +49,10 @@
 /* Menu. */
 .hostswatch-menu {
   min-width: 380px;
-  /* The menu is 480 px wide at most: its content, less the 14 px of padding and border the Shell's
-     theme gives it. */
+}
+/* With SSH devices declared, the menu is 480 px wide at most: its content, less the 14 px of padding
+   and border the Shell's theme gives it. */
+.hostswatch-menu.hostswatch-capped {
   max-width: 466px;
 }
 .hostswatch-row {

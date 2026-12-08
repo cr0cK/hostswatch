@@ -5,6 +5,8 @@
 // to: no stderr of ssh, only the error texts of Hostswatch that name no address.
 
 import {spawnSync} from 'node:child_process';
+import {realpathSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 
 import {isSshName} from '../src/devices.js';
 import {sampleError} from '../src/errors.js';
@@ -25,7 +27,8 @@ function fail(text) {
 
 /** Memory used in percent from the `Mem:` line of `free -b`, or null. */
 export function freeUsedPercent(text) {
-    const match = /^Mem:\s+(\d+)\s+\d+\s+\d+\s+\d+\s+\d+\s+(\d+)/m.exec(text);
+    // The six columns of `free -b`, each a whole number: a reading that is not is no reading.
+    const match = /^Mem:\s+(\d+)\s+\d+\s+\d+\s+\d+\s+\d+\s+(\d+)\s*$/m.exec(text);
     if (!match)
         return null;
     const total = Number(match[1]);
@@ -64,10 +67,13 @@ function main(name) {
     const gap = Math.abs(memory.percent - reference);
     console.log(`Hostswatch reads ${memory.percent.toFixed(1)}% of memory used on ${name}.`);
     console.log(`free -b reads ${reference.toFixed(1)}% (MemTotal - MemAvailable).`);
-    if (gap > MAX_GAP_POINTS)
+    // Rounded, so that an exact one-point gap is not read as a little more by floating point.
+    if (Math.round(gap * 1000) > MAX_GAP_POINTS * 1000)
         fail(`FAIL: the readings differ by ${gap.toFixed(1)} points (at most ${MAX_GAP_POINTS}).`);
     console.log(`PASS: the readings differ by ${gap.toFixed(1)} points.`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`)
+// Runs when started as a script, not when a test imports it; the path is compared as a path, so a
+// checkout whose path holds a space or a symlink is still run.
+if (realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))
     main(process.argv[2]);

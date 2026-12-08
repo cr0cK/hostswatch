@@ -106,7 +106,9 @@ export class CommandRunner {
         if (searchPath === null)
             return GLib.find_program_in_path(program);
         for (const directory of searchPath.split(':').filter(Boolean)) {
-            const path = GLib.canonicalize_filename(program, directory);
+            // A relative entry is a directory of this process's working directory.
+            const base = directory.startsWith('/') ? directory : GLib.canonicalize_filename(directory, null);
+            const path = GLib.build_filenamev([base, program]);
             const executable = GLib.file_test(path, GLib.FileTest.IS_EXECUTABLE);
             if (executable && !GLib.file_test(path, GLib.FileTest.IS_DIR))
                 return path;

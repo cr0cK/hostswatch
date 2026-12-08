@@ -22,6 +22,8 @@ Files in $HOSTSWATCH_FAKE_DIR, all optional:
   <target>.hold   when present, leave a background child holding stdout open for 60 s
                   (its pid goes in <target>.holder, so a test can kill only that one)
   <target>.bad    when present, print output that is not a sample
+  <target>.badsample  like .bad, but for scripts/ssh-check.sh: `free -b` is printed first, then
+                  output that is not a sample
   calls.log       one JSON line per call (a process started): {"key": <target>, "args": [...]}
   <target>.state  the count of samples printed, kept by the fake
 """
@@ -120,7 +122,12 @@ def answer(path, target, with_free=False):
         code, _, text = open(path('.fail')).read().strip().partition(' ')
         sys.stderr.write(text + '\n')
         sys.exit(int(code))
-    if os.path.exists(path('.bad')):
+    if os.path.exists(path('.bad')) or (with_free and os.path.exists(path('.badsample'))):
+        if with_free and os.path.exists(path('.badsample')):
+            values = dict(DEFAULTS)
+            if os.path.exists(path('.json')):
+                values.update(json.load(open(path('.json'))))
+            print(free_text(values) + '@@free-end')
         print('this is not a sample')
         return
 
