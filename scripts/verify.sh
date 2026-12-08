@@ -1538,6 +1538,12 @@ ext_reload
 menu_open
 wait_for "$STATE('ssh:$LONG').sample !== null" 20
 LROW="$ENTRY('ssh:$LONG').row"
+# A short list, so that it scrolls and its scrollbar takes a strip of the scroll view.
+shell_eval "$HL_EXT._scroll.style = 'max-height: 150px;'; 'ok'" >/dev/null
+wait_for "$HL_EXT._scroll.vscrollbar_visible" 10
+shell_eval "$HL_EXT._scrollTo($LROW); 'ok'" >/dev/null
+sleep 0.5
+check "the list scrolls, with a scrollbar that takes its own strip" test "$(shell_eval "$HL_EXT._scroll.vscrollbar_visible && !$HL_EXT._scroll.overlay_scrollbars")" = true
 check "the name is ellipsized, the tag and the value are not" test "$(shell_eval "(() => {
     const l = a => a.clutter_text.get_layout().is_ellipsized();
     return [l($LROW.nameLabel), l($LROW.tagLabel), l($LROW.valueLabel)].join('|');
@@ -1552,11 +1558,13 @@ check "the tag and the value are visible inside the list, which is what clips th
     const right = a => left(a) + a.get_allocation_box().get_width();
     const top = a => a.get_transformed_position()[1];
     const bottom = a => top(a) + a.get_allocation_box().get_height();
-    const inside = a => a.mapped && left(a) >= left(view) && right(a) <= right(view) + 0.5 &&
+    // The viewport is the scroll view without its scrollbar's strip, which is the width the list gets.
+    const viewRight = right($HL_EXT._list.actor);
+    const inside = a => a.mapped && left(a) >= left(view) && right(a) <= viewRight + 0.5 &&
         top(a) >= top(view) - 0.5 && bottom(a) <= bottom(view) + 0.5;
     return [row.tagLabel.text, row.valueLabel.text, inside(row.tagLabel), inside(row.valueLabel),
-        right(row) <= right(view) + 0.5].join('|');
-})()")" = " · ssh|13.4 / 32.0 GiB|true|true|true"
+        right(row) <= viewRight + 0.5, right(view) - viewRight > 0].join('|');
+})()")" = " · ssh|13.4 / 32.0 GiB|true|true|true|true"
 pointer_park
 menu_shot "$SHOTS/menu-ssh-long.png"
 menu_close
