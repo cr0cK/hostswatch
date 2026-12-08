@@ -923,6 +923,7 @@ export default class HostswatchExtension extends Extension {
         const listed = new Set(devices.map(d => d.id));
         // A device that leaves the list while its row or action has the focus takes it along.
         const focusedBefore = global.stage.get_key_focus();
+        const focusTopBefore = this._listOffset(focusedBefore);
         let focusLost = false;
         for (const [id, entry] of this._entries) {
             if (!listed.has(id)) {
@@ -965,14 +966,25 @@ export default class HostswatchExtension extends Extension {
         if (this._scrollToFocus) {
             this._scrollToFocus = false;
             this._queueScrollToFocus();
+        } else if (focusTopBefore !== null && this._indicator.menu.isOpen) {
+            // Content above the focus changed height (a first sample, a pin): follow the focus,
+            // but leave a list the pointer scrolled alone while the focus stays where it was.
+            this._queueScrollToFocus(focusTopBefore);
         }
+    }
+
+    /** The top of an actor of the list, relative to the list's content, or null when it is not in it. */
+    _listOffset(actor) {
+        if (!actor || !this._list?.actor.contains(actor))
+            return null;
+        return actor.get_transformed_position()[1] - this._list.actor.get_transformed_position()[1];
     }
 
     /**
      * Scrolls the list to the focused action once the move has been laid out: St.ScrollView does
      * not follow the focus by itself.
      */
-    _queueScrollToFocus() {
+    _queueScrollToFocus(movedFrom = null) {
         if (this._scrollId)
             return;
         // After the next update, so the layout of the move is done when the positions are read.
@@ -980,7 +992,8 @@ export default class HostswatchExtension extends Extension {
             global.stage.disconnect(this._scrollId);
             this._scrollId = 0;
             const focused = global.stage.get_key_focus();
-            if (focused && this._list?.actor.contains(focused))
+            if (focused && this._list?.actor.contains(focused)
+                && (movedFrom === null || this._listOffset(focused) !== movedFrom))
                 this._scrollTo(focused);
         });
         this._list.actor.queue_relayout();

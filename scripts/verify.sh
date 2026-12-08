@@ -601,6 +601,33 @@ for i in $(seq $((last - 1)) -1 0); do
 done
 check "every Up lands on the previous row, shown whole" test "$up_ok" = true
 check "and the list is back at its top" test "$(shell_eval "$HL_EXT._scroll.vadjustment.value < 1")" = true
+
+begin "Pinning: details that grow under a focused action keep it in view" 2
+gsettings reset "$HL_SCHEMA" pinned-devices
+fake_set nas.sleep 8
+ext_reload
+menu_open
+expand nDEV2
+shell_eval "$HL_EXT._scroll.style = 'max-height: 150px;'; 'ok'" >/dev/null
+focus_first
+down_to "$ENTRY('nDEV2').row"
+key_press Down
+key_press Right
+check "the pin action has the focus while the device is still sampling" focus_is "$ENTRY('nDEV2').pin"
+check "and the sampling text shows" test "$(shell_eval "$ENTRY('nDEV2').details.sampling.visible")" = true
+wait_for "$STATE('nDEV2').sample !== null" 20
+sleep 1
+check "the first sample grew the details" test "$(shell_eval "$ENTRY('nDEV2').details.sampling.visible")" = false
+check "the focus stayed on the pin action" focus_is "$ENTRY('nDEV2').pin"
+check "the focused action is inside the scrolled list" test "$(shell_eval "(() => {
+    const [, vt] = $HL_EXT._scroll.get_transformed_position();
+    const [, vh] = $HL_EXT._scroll.get_transformed_size();
+    const [, t] = $ENTRY('nDEV2').pin.get_transformed_position();
+    const [, h] = $ENTRY('nDEV2').pin.get_transformed_size();
+    return t >= vt - 1 && t + h <= vt + vh + 1;
+})()")" = true
+pointer_park
+menu_shot "$SHOTS/menu-grown-details-focus.png"
 menu_close
 
 begin "Pinning: an action that becomes insensitive, or goes away, hands the focus to its row" 2
