@@ -1607,14 +1607,20 @@ for target in local rnr1 build-box nas; do
     fake_set "$target.sleep" 30
 done
 ext_reload
-sleep 3
-check "agent-01 waits: no process for it, the four slots are busy" test "$(fake_count agent-01)" = 0
+# Counts the streams the shell starts for each name, at the moment it starts them: a stream killed at
+# once may never reach the fake's call log.
+shell_eval "(e => { e.verifyStarts = []; const open = e._collectRemote.bind(e); e._collectRemote = d => { e.verifyStarts.push(d.name); return open(d); }; return 'ok'; })($HL_EXT)" >/dev/null
+starts() {
+    shell_eval "$HL_EXT.verifyStarts.filter(n => n === '$1').length"
+}
+wait_for "$HL_EXT._sampler._running === 4" 20
+check "the four slots are busy and agent-01 has not started" test "$(starts agent-01)" = 0
 fake_status "del d['Peer']['k3']; d['Peer']['k1']['HostName'] = 'agent-02'; d['Peer']['k1']['DNSName'] = 'agent-02.tail1234.ts.net.'"
 shell_eval "$HL_EXT._readStatus(); 'ok'" >/dev/null
 wait_for "$HL_EXT._devices().some(d => d.id === 'nDEV1' && d.name === 'agent-02')" 10
-sleep 3
-check "the renamed device started once, under its new name" test "$(fake_count agent-02)" = 1
-check "and never under the old one" test "$(fake_count agent-01)" = 0
+wait_for "$STATE('nDEV1').sample !== null" 20
+check "the renamed device started once, under its new name" test "$(starts agent-02)" = 1
+check "and never under the old one" test "$(starts agent-01)" = 0
 check "its pin follows the new name" test "$(pins_ids)" = "[('ssh:rnr1', 'rnr1'), ('nDEV3', 'build-box'), ('nDEV2', 'nas'), ('nDEV1', 'agent-02')]"
 check "it has a sample" test "$(shell_eval "$STATE('nDEV1').sample !== null")" = true
 
