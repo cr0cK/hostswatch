@@ -54,8 +54,9 @@ button of the action line.
   its own check: a tailnet device's name must be a valid SSH target (MON, Device names), an SSH
   device's must be a valid SSH name (above), before either is passed to `ssh`.
 - The top bar ellipsizes an SSH name past 12 characters (MON, Device names). The menu row shows
-  it in full when it fits and ellipsizes its end when it does not; the preferences show it in
-  full, wrapped.
+  it in full when it fits and ellipsizes its end when it does not: the name alone shrinks, and the
+  tag, the error text, and the values keep their natural width, so ` · ssh` stays visible after the
+  ellipsis. The preferences show it in full, wrapped.
 
 ## The device list
 
@@ -63,20 +64,16 @@ button of the action line.
   the SSH devices. The SSH devices are read from the settings, at enable and on each change of
   `ssh-devices`: adding or removing one changes the list at the next render, which follows at
   once, without waiting for a `tailscale` read.
-- A tailnet device whose name equals an SSH device's SSH name, compared without case (tailnet
-  names are lowercase), is not listed: the SSH device stands for it. The SSH device's ID does not
-  change when the machine leaves the tailnet or the user switches tailnets, so its pin holds.
-  This holds for a tailnet device shared in from another tailnet too: declaring its name is the
-  user's explicit choice to log into it.
-- When an SSH device hides a pinned tailnet device, the pin moves to the SSH device: its pair is
-  replaced, at the same place in the pin order, by `(ssh:<SSH name>, <SSH name>)`, or removed
-  when the SSH device is already pinned. Removing the SSH device later does not give the pin
-  back.
+- A tailnet device and an SSH device are always listed apart, even when their names are the
+  same: Hostswatch never merges them. Each has its own ID, row, values, stream, and pin, so a
+  machine that is in the tailnet and also declared shows two rows, the SSH one tagged `ssh`.
+  Declaring a name moves no pin, and removing it gives none back.
 - An SSH device whose SSH name equals this device's name is listed like any other: it is the
   user's declaration, and its samples go through `ssh`.
 - Sorting (MON, Menu) is unchanged, an SSH device being watchable: this device, the pinned
   devices in pin order, then the other watchable devices, SSH devices among them, by name, then
-  the other online devices, then the offline ones.
+  the other online devices, then the offline ones. Of two devices with the same name, the
+  tailnet device comes first.
 - When `tailscale` fails, the tailnet devices are forgotten as MON says, and the SSH devices stay
   listed and sampled.
 - An SSH device that is removed, or that a change of `ssh-devices` drops, forgets its values,
@@ -115,10 +112,12 @@ button of the action line.
 - **Open htop** keeps every MON2 rule: activating it closes the menu, then opens the terminal;
   with no terminal it is insensitive and reads `Open htop: no terminal found`.
 - Activating the pin action pins or unpins the device (see Pinning), leaves the menu open and
-  the device expanded, and its text switches at once.
+  the device expanded, and its text switches at once. The keyboard focus stays on the pin action,
+  even when pinning moves the device to another place in the list.
 - From the focused row of the expanded device, <kbd>Down</kbd> moves the focus to the first
   sensitive action of its line; <kbd>Left</kbd> and <kbd>Right</kbd> move between the sensitive
-  actions; <kbd>Enter</kbd> or <kbd>Space</kbd> activates the focused one; <kbd>Up</kbd> goes back
+  actions, and do nothing on the first and on the last one: the key is not passed on, so the menu
+  stays open and no other top bar menu opens; <kbd>Enter</kbd> or <kbd>Space</kbd> activates the focused one; <kbd>Up</kbd> goes back
   to the row, and <kbd>Down</kbd> from an action goes to the next row. An insensitive action
   never takes the focus: its text says why (`Open htop: no terminal found`, `Top bar full (5
   pinned)`), and a line with no sensitive action is skipped. Each action's accessible name is its
@@ -202,7 +201,9 @@ line, and Pinning, but for the SSH device rules.
   only; activating the pin action by pointer, and by keyboard from the focused expanded row
   (<kbd>Down</kbd>, <kbd>Right</kbd>, <kbd>Enter</kbd>, with the focus asserted after each key,
   never set by `grab_key_focus()`), pins the device, keeps the menu open and the row expanded,
-  switches the text to **Unpin from top bar**, and adds the chip; activating it again unpins;
+  switches the text to **Unpin from top bar**, and adds the chip, with the focus still on the
+  action; <kbd>Enter</kbd> again unpins; <kbd>Left</kbd> on **Open htop** and <kbd>Right</kbd> on
+  the pin action leave the focus in place and the menu open;
   with 5 pinned, a sixth device's action reads `Top bar full (5 pinned)`, is insensitive, and
   <kbd>Down</kbd> from its row lands on **Open htop**; with no terminal and 5 pinned, <kbd>Down</kbd>
   skips the line;
@@ -220,9 +221,14 @@ line, and Pinning, but for the SSH device rules.
   <kbd>P</kbd>). The action line is one non-activatable item (`{activate: false, hover: false,
   can_focus: false}`) holding two `St.Button`s with `can_focus: true`: check first, in the
   headless shell, that <kbd>Down</kbd> from the last details item reaches the first button and
-  that <kbd>Left</kbd>/<kbd>Right</kbd> move between them (`St.Widget.navigate_focus`). If the
-  menu's key handling swallows them, handle <kbd>Left</kbd>/<kbd>Right</kbd> on the buttons
-  themselves.
+  that <kbd>Left</kbd>/<kbd>Right</kbd> move between them (`St.Widget.navigate_focus`). It passes
+  when `global.stage.get_key_focus()` is the expected button after each key. If the menu's key
+  handling swallows <kbd>Left</kbd>/<kbd>Right</kbd>, or passes them to the panel at the ends of
+  the line, handle them on the buttons themselves and stop the event; if <kbd>Down</kbd> from the
+  row does not reach the first button, the expanded row handles <kbd>Down</kbd> and focuses its
+  first sensitive action.
+- Pinning reorders the list with `moveMenuItem()`: check that the focused pin button keeps the key
+  focus through it, and give it back the focus after the render when it does not.
 - Pressing a button must not reach the item or the device row: the pin action must not collapse
   the row, and **Open htop** keeps MON2's close-then-spawn order.
 - The details are one non-focusable item: <kbd>Down</kbd> from the row goes past them only if
@@ -235,20 +241,19 @@ line, and Pinning, but for the SSH device rules.
 and chip), Pinning (the SSH device rules), Preferences, Security and privacy.
 
 **Acceptance**
-- `node --test`: SSH name checks (valid, uppercase lowercased, leading `-` or `.`, `user@host`,
+- `node --test`: SSH name checks (valid, uppercase kept, `Lab` and `lab` two devices, leading `-` or `.`, `user@host`,
   `host:22`, spaces, 253 characters and 254), stored-value normalization (duplicates, invalid
-  entries, more than 10), the list with SSH devices (sorting, a tailnet device hidden by an SSH
-  device of the same name, a name equal to this device's, `tailscale` failing), the status line
+  entries, more than 10), the list with SSH devices (sorting, a tailnet device and an SSH device
+  of the same name both listed, the tailnet one first, a name equal to this device's, `tailscale` failing), the status line
   rule, and the removal of a pin with its device.
-- `node --test` also covers the pin moving from a hidden tailnet device to its SSH device (at
-  its place, and dropped when the SSH device is already pinned), and the removal of a `ssh:` pin
-  whose name is no longer declared.
+- `node --test` also covers the removal of a `ssh:` pin whose name is no longer declared, and a
+  pin of a tailnet device left as it is when an SSH device of the same name is declared.
 - Headless GNOME Shell 49 and 51 with the fakes:
   - with `HOSTSWATCH_COMMAND_PATH` holding the fake `ssh` only, so `tailscale` is not found, and
     two SSH devices declared: no status line, both rows read `<name> · ssh` with values from
     `scripts/fake-collect`; with no SSH device declared, the status line shows;
-  - a tailnet device and an SSH device with the same name show one row, and a pin of the tailnet
-    device moves to the SSH device;
+  - a tailnet device and an SSH device with the same name show two rows, the second tagged `ssh`,
+    and pinning one leaves the other unpinned;
   - adding a name from the preferences, by <kbd>Enter</kbd> and by the apply button, shows its
     row in the menu at once; an invalid name and a duplicate show their error, and a second
     <kbd>Enter</kbd> on the same text shows it again; with 10 declared, the entry is insensitive;
@@ -262,17 +267,23 @@ and chip), Pinning (the SSH device rules), Preferences, Security and privacy.
   Screenshots of the menu with SSH devices, a pinned SSH device's chip, and the **SSH devices**
   group with an error; no `JS ERROR` or `JS WARNING`.
 - `make check` and `npm run lint` pass; CI is green.
-- A real run from one machine watching another that the tailnet does not list, through a
-  `~/.ssh/config` alias, once direct over the local network and once through a `ProxyJump`:
-  each time the memory used shown is within 1 percentage point of `MemTotal − MemAvailable` from
-  `free -b` read on the device during the same refresh interval; screenshots stay out of the
-  repository.
+- The PR adds `scripts/ssh-check.sh <SSH name>`, for a real run the agent cannot set up: it
+  validates the name as the extension does, takes one sample of the device with the stream's own
+  `ssh` options and collection script (imported from the pure module that holds them, never
+  copied), reads `free -b` on the device in the same `ssh` session right after it, and prints the
+  memory used from `src/parse.js` and `src/metrics.js` beside `MemTotal − MemAvailable`. It exits
+  non-zero when `ssh` fails or the two differ by more than 1 percentage point, and prints nothing
+  of what `ssh` resolves the name to. The owner runs it on a machine outside the device's tailnet
+  before the PR merges, and releases the plan's hold.
 - README: SSH devices are described, and `scripts/screenshots.sh` regenerates the images that
   change.
 
 **Technical notes**
 - `src/devices.js` gains the SSH name check, the normalization of `ssh-devices`, and the merge
   into `deviceList()`; keep it pure. `isSshTarget()` stays as it is for tailnet names.
+- `SSH_OPTIONS` moves from `src/extension.js` to a pure module, so `scripts/ssh-check.sh` runs
+  it with `node` beside `COLLECT_SCRIPT` from `src/parse.js`; the script uses no `ControlPath`,
+  and runs `COLLECT_SCRIPT` once, not `STREAM_SCRIPT`'s loop.
 - `scripts/fake-collect` already answers per SSH target: give it fictional SSH names
   (`example.org` host names, no real machine).
 - `HOSTSWATCH_COMMAND_PATH`, read at enable, replaces `PATH` for finding `ssh` and `tailscale`,
