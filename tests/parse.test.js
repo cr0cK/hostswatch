@@ -104,7 +104,7 @@ test('caps MemAvailable at MemTotal', () => {
 
 test('the stream script loops on the collection script, pausing $1 seconds, with no single quote', () => {
     assert.ok(!STREAM_SCRIPT.includes("'"));
-    assert.ok(STREAM_SCRIPT.startsWith('while :; do\n'));
+    assert.ok(STREAM_SCRIPT.startsWith('echo\nwhile :; do\n'));
     assert.ok(STREAM_SCRIPT.includes(COLLECT_SCRIPT));
     assert.match(STREAM_SCRIPT, /sleep "\$1" \|\| exit\ndone$/);
 });

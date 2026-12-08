@@ -408,7 +408,7 @@ want = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliv
         '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no', '-o', 'UpdateHostKeys=no',
         '-o', 'ControlMaster=auto', '-o', 'CONTROLPATH', '-o', 'ControlPersist=120', 'nas']
 got = ['CONTROLPATH' if a.startswith('ControlPath=') and a.endswith('/hostswatch/%C') else a for a in args[:-1]]
-sys.exit(not (got == want and args[-1].startswith("exec sh -c 'while :; do\n")
+sys.exit(not (got == want and args[-1].startswith("exec sh -c 'echo\nwhile :; do\n")
               and args[-1].endswith("\ndone' hostswatch 2")))
 PY
 check "no call for the phone, the offline device, or the invalid name" \

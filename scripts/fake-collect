@@ -83,7 +83,7 @@ def main():
         log.write(json.dumps({'key': target, 'args': args}) + '\n')
 
     command = args[-1] if args else ''
-    if target != 'local' and command.startswith("exec sh -c 'while :; do"):
+    if target != 'local' and command.startswith("exec sh -c 'echo\nwhile :; do"):
         # The stream wrapper ends with the interval, the loop's $1.
         interval = float(command.rsplit(' ', 1)[-1])
         # Killed, the reader closes the pipe: end quietly, as the loop does on SIGPIPE.
