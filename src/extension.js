@@ -715,6 +715,8 @@ export default class HostswatchExtension extends Extension {
         // keep their natural width (a label that never ellipsizes asks for it as its minimum).
         row.nameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         row.tagLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        // St.ScrollView does not follow the focus: a row reached by Up or Down shows.
+        row.connect('key-focus-in', () => this._queueScrollToFocus());
         // The Shell's focus moves from row to row and never into one, so the keyboard pins with P
         // on the focused row; the pointer and the keyboard pin from the action line.
         row.connect('key-press-event', (_actor, event) => {
