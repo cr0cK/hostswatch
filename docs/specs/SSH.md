@@ -1,6 +1,6 @@
 ---
 code: SSH
-status: active
+status: done
 version: v0.2
 created: 2026-12-07
 builds-on: MON
