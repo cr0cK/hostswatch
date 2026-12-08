@@ -364,6 +364,8 @@ export default class HostswatchExtension extends Extension {
                 this._devicesChanged();
                 return;
             }
+            if (this._inDevicesChanged)
+                return;
             this._updateTargets();
             this._render();
         });
@@ -507,8 +509,16 @@ export default class HostswatchExtension extends Extension {
         const devices = this._devices();
         const pins = this._pins();
         const renamed = renamePins(pruneSshPins(pins, this._sshNames()), devices);
-        if (renamed !== pins)
-            this._setPins(renamed);
+        if (renamed !== pins) {
+            // The change of the setting would update the targets before the forgetting below: the
+            // update at the end of this method covers it.
+            this._inDevicesChanged = true;
+            try {
+                this._setPins(renamed);
+            } finally {
+                this._inDevicesChanged = false;
+            }
+        }
         // A device that stops being watchable, changes its name (another SSH target), or leaves
         // the list forgets its values; a sample still running against the old name is killed.
         // The sampler forgets them with the new targets, in one step: a renamed device waiting

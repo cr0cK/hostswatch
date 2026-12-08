@@ -329,3 +329,23 @@ test('a running device forgotten with a target change is killed and restarted on
     assert.equal(h.sampler.state('a').sample, null);
     assert.equal(h.sampler.state('gone').sampling, false);
 });
+
+test('a device that left and is forgotten loses its values and is released once', async () => {
+    const h = harness();
+    h.sampler.setTargets(['a', 'b']);
+    await h.finish('a');
+    h.sampler.setTargets(['b'], ['a']);
+    assert.equal(h.sampler.state('a').sample, null);
+    assert.deepEqual(h.released, ['a']);
+    h.sampler.setTargets(['a', 'b']);
+    assert.equal(h.sampler.state('a').sample, null, 'it comes back with no values');
+    assert.equal(h.sampler.state('a').sampling, true);
+});
+
+test('devices forgotten with a target change are sampled again in the list order', () => {
+    const h = harness();
+    h.sampler.setTargets(['a', 'b', 'c', 'd']);
+    h.sampler.setTargets(['a', 'b', 'c', 'd', 'e', 'f'], ['c']);
+    // c is killed and takes its place in the list, ahead of the new e and f.
+    assert.deepEqual(h.calls, ['a', 'b', 'c', 'd', 'c']);
+});
