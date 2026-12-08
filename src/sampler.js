@@ -54,20 +54,30 @@ export class Sampler {
     /**
      * The devices to sample, most important first: that order is the order in which samples
      * waiting for a free slot start. A device that stops being a target has its sample killed
-     * and its timer removed, and keeps its values.
+     * and its timer removed, and keeps its values. `forgotten` are devices whose values are
+     * dropped as `forget` does, in the same step: one that stays a target is sampled again at
+     * once, in its place in the list and after the targets that left have freed their slots, so
+     * it never starts and is killed at once.
      */
-    setTargets(ids) {
+    setTargets(ids, forgotten = []) {
         if (this._destroyed)
             return;
         const previous = new Set(this._targets);
         this._targets = [...ids];
         const current = new Set(ids);
+        const dropped = new Set(forgotten);
         for (const id of previous) {
             if (!current.has(id))
                 this._stop(id);
         }
+        for (const id of dropped) {
+            // A device that left the targets was stopped above.
+            if (current.has(id) || !previous.has(id))
+                this._stop(id);
+            this._devices.delete(id);
+        }
         for (const id of ids) {
-            if (!previous.has(id))
+            if (!previous.has(id) || dropped.has(id))
                 this._resume(id);
         }
         this._pump();
