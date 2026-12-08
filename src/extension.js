@@ -393,6 +393,7 @@ export default class HostswatchExtension extends Extension {
         if (this._scrollId)
             global.stage.disconnect(this._scrollId);
         this._scrollId = 0;
+        this._scrollIfMoved = null;
         // Destroying the sampler turns every reply still in flight into a no-op, and the runner
         // kills the processes themselves.
         this._sampler?.destroy();
@@ -999,9 +1000,10 @@ export default class HostswatchExtension extends Extension {
             global.stage.disconnect(this._scrollId);
             this._scrollId = 0;
             const focused = global.stage.get_key_focus();
+            const ifMoved = this._scrollIfMoved;
+            this._scrollIfMoved = null;
             if (focused && this._list?.actor.contains(focused)
-                && (!this._scrollIfMoved || (focused === this._scrollIfMoved.actor
-                    && this._listOffset(focused) !== this._scrollIfMoved.top)))
+                && (!ifMoved || (focused === ifMoved.actor && this._listOffset(focused) !== ifMoved.top)))
                 this._scrollTo(focused);
         });
         this._list.actor.queue_relayout();
