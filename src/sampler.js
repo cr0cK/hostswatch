@@ -150,8 +150,13 @@ export class Sampler {
      */
     state(id) {
         const device = this._devices.get(id);
-        if (!device)
-            return {sample: null, rates: null, error: null, updatedAt: null, stale: false, sampling: false};
+        if (!device) {
+            // A target queued for its first sample has no entry yet but is waiting to be sampled.
+            return {
+                sample: null, rates: null, error: null, updatedAt: null, stale: false,
+                sampling: this._queue.has(id),
+            };
+        }
         return {
             sample: device.sample,
             rates: device.rates,
