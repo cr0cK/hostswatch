@@ -509,26 +509,25 @@ export default class HostswatchExtension extends Extension {
         const renamed = renamePins(pruneSshPins(pins, this._sshNames()), devices);
         if (renamed !== pins)
             this._setPins(renamed);
-        // The targets first: a device that left the list stops being sampled, so forgetting it
-        // below does not start a sample of it again.
-        this._updateTargets();
         // A device that stops being watchable, changes its name (another SSH target), or leaves
         // the list forgets its values; a sample still running against the old name is killed.
+        // The sampler forgets them with the new targets, in one step: a renamed device waiting
+        // for a slot that a departed one frees starts once, under its new name.
         const watchable = new Map(this._devices().filter(d => d.watchable).map(d => [d.id, d.name]));
-        for (const [id, name] of this._known ?? []) {
-            if (watchable.get(id) !== name)
-                this._sampler.forget(id);
-        }
+        const forgotten = [...this._known ?? []]
+            .filter(([id, name]) => watchable.get(id) !== name)
+            .map(([id]) => id);
         this._known = watchable;
+        this._updateTargets(forgotten);
         this._render();
     }
 
-    _updateTargets() {
+    _updateTargets(forgotten = []) {
         const onChips = new Set(this._chipDevices().map(device => device.id));
         const targets = this._devices()
             .filter(device => device.watchable && (this._menuOpen || onChips.has(device.id)))
             .map(device => device.id);
-        this._sampler.setTargets(targets);
+        this._sampler.setTargets(targets, forgotten);
     }
 
     /** Starts a sample of a device: {result, kill()}, as the sampler expects it. */

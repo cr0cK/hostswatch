@@ -300,3 +300,32 @@ test('a follow-up waits for a free place under the cap, behind what is queued', 
     assert.deepEqual(h.calls.slice(5), ['a']);
     assert.equal(h.pending.length, 4);
 });
+
+test('a queued device forgotten with a target change starts once, when the slot frees', async () => {
+    const h = harness();
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    h.sampler.setTargets(ids);
+    assert.deepEqual(h.calls, ['a', 'b', 'c', 'd'], 'e waits for a slot');
+    // One refresh drops the running `a` and renames the queued `e`.
+    h.sampler.setTargets(['b', 'c', 'd', 'e'], ['a', 'e']);
+    assert.deepEqual(h.calls, ['a', 'b', 'c', 'd', 'e'], 'e starts once');
+    assert.deepEqual(h.killed, ['a']);
+    assert.equal(h.sampler.state('e').sampling, true);
+    // Forgotten after the targets change, as before, it would have been started then killed.
+    const before = harness();
+    before.sampler.setTargets(ids);
+    before.sampler.setTargets(['b', 'c', 'd', 'e']);
+    before.sampler.forget('e');
+    assert.deepEqual(before.killed, ['a', 'e'], 'the old order starts e twice');
+});
+
+test('a running device forgotten with a target change is killed and restarted once', async () => {
+    const h = harness();
+    h.sampler.setTargets(['a', 'b']);
+    await h.finish('a');
+    h.sampler.setTargets(['a', 'b'], ['a', 'b', 'gone']);
+    assert.deepEqual(h.killed, ['b']);
+    assert.deepEqual(h.calls, ['a', 'b', 'a', 'b']);
+    assert.equal(h.sampler.state('a').sample, null);
+    assert.equal(h.sampler.state('gone').sampling, false);
+});
