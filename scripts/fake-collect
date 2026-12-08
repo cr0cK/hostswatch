@@ -3,8 +3,9 @@
 
 Called in place of `sh` (HOSTSWATCH_LOCAL_COMMAND) as `fake-collect -c <script>`, it answers for
 the target `local`. Called as `ssh <options> <name> <command>` (when linked as `ssh`), it answers
-for the target <name>; when the command is the one of scripts/ssh-check.sh (`exec sh -c 'LC_ALL=C
-free -b ...'`), it prints `free -b` from the same values, `@@free-end`, then one sample; when the
+for the target <name>; when the command is the one of scripts/ssh-check.sh (`exec sh -c 'echo
+@@free-start ...'`), it prints `@@free-start`, `free -b` from the same values, `@@free-end`, then
+one sample; when the
 command is the stream wrapper (`exec sh -c '<loop>' hostswatch
 <interval>`), it keeps answering, a sample every <interval> seconds, as the loop does. It never
 runs the script (a name of more than 100 characters answers as the target `long`, since its files
@@ -93,7 +94,7 @@ def main():
             answer(path, target)
             sys.stdout.flush()
             time.sleep(interval)
-    answer(path, target, command.startswith("exec sh -c 'LC_ALL=C free -b"))
+    answer(path, target, command.startswith("exec sh -c 'echo @@free-start"))
 
 
 def free_text(v):
@@ -128,7 +129,7 @@ def answer(path, target, with_free=False):
             values = dict(DEFAULTS)
             if os.path.exists(path('.json')):
                 values.update(json.load(open(path('.json'))))
-            print(free_text(values) + '@@free-end')
+            print('@@free-start\n' + free_text(values) + '@@free-end')
         print('this is not a sample')
         return
 
@@ -141,7 +142,7 @@ def answer(path, target, with_free=False):
     with open(path('.state'), 'w') as state:
         state.write(str(count + 1))
     if with_free:
-        print(free_text(values) + '@@free-end')
+        print('@@free-start\n' + free_text(values) + '@@free-end')
     print(sample(values, count), end='')
 
 

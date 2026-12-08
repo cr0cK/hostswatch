@@ -52,8 +52,6 @@ test('free -b is read as MemTotal - MemAvailable', () => {
     assert.equal(freeUsedPercent('Mem: 100 0 0 0 0'), null, 'no available column');
     assert.equal(freeUsedPercent('Mem: 100 0 0 0 0\n58'), null, 'a number on the next line is no column');
     assert.equal(freeUsedPercent(`Mem: ${'9'.repeat(310)} 0 0 0 0 1`), null, 'a number too big to be one');
-    const banner = 'Mem: 100 0 0 0 0 10\n';
-    assert.equal(freeUsedPercent(`${banner}${text}`), freeUsedPercent(text), 'the last row is free\'s own');
 });
 
 test('the check passes when Hostswatch and free -b agree', () => {
@@ -70,7 +68,7 @@ test('the check passes when Hostswatch and free -b agree', () => {
         ['-o', 'ControlMaster=no', '-o', 'ControlPath=none']);
     assert.equal(args[SSH_OPTIONS.length + 4], 'forge');
     // Both readings in that one session: free -b, then the collection script, run once.
-    assert.equal(args.at(-1), `exec sh -c 'LC_ALL=C free -b\necho @@free-end\n${COLLECT_SCRIPT}'`);
+    assert.equal(args.at(-1), `exec sh -c 'echo @@free-start\nLC_ALL=C free -b\necho @@free-end\n${COLLECT_SCRIPT}'`);
 });
 
 test('the check fails when the readings differ by more than one point', () => {
@@ -88,6 +86,25 @@ test('a mount whose name ends like the marker does not cut the sample', () => {
     const run = check('forge', {'forge.json': JSON.stringify(values)});
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /PASS/);
+});
+
+test('a Mem row printed before free is not free\'s reading', () => {
+    // The remote shell prints a row that matches the sample at its start, then free fails: only
+    // what stands between the markers counts. The wrapper answers the sample through the fake.
+    const wrapped = join(work, 'wrapped');
+    mkdirSync(wrapped);
+    writeFileSync(join(wrapped, 'ssh'), `#!/bin/sh
+for argument; do previous=$name; name=$argument; done
+printf 'Mem: 100 0 0 0 0 58\\n@@free-start\\nfree: not found\\n@@free-end\\n'
+exec "${join(bin, 'ssh')}" x "$previous" true
+`, {mode: 0o755});
+    rmSync(join(fake, 'forge.json'), {force: true});
+    const run = spawnSync(join(SCRIPTS, 'ssh-check.sh'), ['forge'], {
+        encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'],
+        env: {...process.env, PATH: `${wrapped}:${bin}:${process.env.PATH}`, HOSTSWATCH_FAKE_DIR: fake},
+    });
+    assert.equal(run.status, 1, run.stdout);
+    assert.match(run.stderr, /no usable `free -b` reading/);
 });
 
 test('the check fails when ssh fails, and prints nothing of what ssh resolved', () => {

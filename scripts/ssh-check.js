@@ -17,6 +17,7 @@ import {SSH_OPTIONS} from '../src/ssh.js';
 const MAX_GAP_POINTS = 1;
 const TIME_LIMIT_MS = 30000;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+const FREE_START = '@@free-start';
 const FREE_END = '@@free-end';
 // The errors whose text names the device and nothing it resolves to; any other failure prints its kind.
 const SAFE_KINDS = ['host key', 'SSH refused', 'no DNS'];
@@ -26,11 +27,10 @@ function fail(text) {
     process.exit(1);
 }
 
-/** Memory used in percent from the last `Mem:` line of `free -b`, or null. */
+/** Memory used in percent from the `Mem:` line of `free -b`, or null. */
 export function freeUsedPercent(text) {
     // The six columns of `free -b`, each a whole number: a reading that is not is no reading.
-    // The last one: what the remote shell printed at its start comes before the output of free.
-    const match = [...text.matchAll(/^Mem:[ \t]+(\d+)(?:[ \t]+\d+){4}[ \t]+(\d+)[ \t]*$/gm)].at(-1);
+    const match = /^Mem:[ \t]+(\d+)(?:[ \t]+\d+){4}[ \t]+(\d+)[ \t]*$/m.exec(text);
     if (!match)
         return null;
     const total = Number(match[1]);
@@ -46,7 +46,7 @@ function main(name) {
     }
     // One session, no connection sharing: the check never touches a connection of Hostswatch.
     // The remote command is quoted as a whole like the stream's: the scripts hold no single quote.
-    const remote = `exec sh -c 'LC_ALL=C free -b\necho ${FREE_END}\n${COLLECT_SCRIPT}'`;
+    const remote = `exec sh -c 'echo ${FREE_START}\nLC_ALL=C free -b\necho ${FREE_END}\n${COLLECT_SCRIPT}'`;
     const argv = [...SSH_OPTIONS, '-o', 'ControlMaster=no', '-o', 'ControlPath=none', name, remote];
     const run = spawnSync('ssh', argv, {
         encoding: 'utf8', timeout: TIME_LIMIT_MS, maxBuffer: MAX_OUTPUT_BYTES, stdio: ['ignore', 'pipe', 'pipe'],
@@ -62,10 +62,13 @@ function main(name) {
         const error = sampleError({exitCode: run.status ?? -1, stderr: run.stderr}, name, true);
         fail(`FAIL: ssh failed: ${SAFE_KINDS.includes(error.short) ? error.long : error.short}.`);
     }
-    // The first line that is the marker: a later line may end with it (a mount named so).
-    const marker = new RegExp(`^${FREE_END}$`, 'm').exec(run.stdout);
-    const freeText = marker ? run.stdout.slice(0, marker.index) : run.stdout;
-    const sampleText = marker ? run.stdout.slice(marker.index + marker[0].length + 1) : undefined;
+    // free's own output is what stands between the two markers, one line each: whatever the remote
+    // shell printed before, and any line a mount name could end with, is outside it.
+    const start = new RegExp(`^${FREE_START}$`, 'm').exec(run.stdout);
+    const end = new RegExp(`^${FREE_END}$`, 'm').exec(run.stdout);
+    const ordered = start && end && start.index < end.index;
+    const freeText = ordered ? run.stdout.slice(start.index + start[0].length, end.index) : '';
+    const sampleText = ordered ? run.stdout.slice(end.index + end[0].length + 1) : undefined;
     const reference = freeUsedPercent(freeText);
     if (reference === null)
         fail('FAIL: no usable `free -b` reading.');

@@ -1503,14 +1503,16 @@ check "the name is ellipsized, the tag and the value are not" test "$(shell_eval
 })()")" = "true|false|false"
 check "the menu is 480 px wide at most" \
     test "$(shell_eval "$HL_EXT._indicator.menu.actor.get_allocation_box().get_width() <= 480 && $HL_EXT._indicator.menu.actor.get_allocation_box().get_width() >= 460")" = true
-check "the tag and the value are visible inside the row" test "$(shell_eval "(() => {
+check "the tag and the value are visible inside the list, which is what clips them" test "$(shell_eval "(() => {
     const row = $LROW;
+    const view = $HL_EXT._scroll;
     // The allocation, not the transformed size, which reads the natural width of a clipped label.
     const left = a => a.get_transformed_position()[0];
     const right = a => left(a) + a.get_allocation_box().get_width();
-    const inside = a => a.mapped && left(a) >= left(row) && right(a) <= right(row) + 0.5;
-    return [row.tagLabel.text, row.valueLabel.text, inside(row.tagLabel), inside(row.valueLabel)].join('|');
-})()")" = " · ssh|13.4 / 32.0 GiB|true|true"
+    const inside = a => a.mapped && left(a) >= left(view) && right(a) <= right(view) + 0.5;
+    return [row.tagLabel.text, row.valueLabel.text, inside(row.tagLabel), inside(row.valueLabel),
+        right(row) <= right(view) + 0.5].join('|');
+})()")" = " · ssh|13.4 / 32.0 GiB|true|true|true"
 pointer_park
 menu_shot "$SHOTS/menu-ssh-long.png"
 menu_close
