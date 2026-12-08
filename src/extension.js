@@ -336,6 +336,7 @@ export default class HostswatchExtension extends Extension {
         this._statusTimer = 0;
         this._list = null;
         this._known = null;
+        this._inDevicesChanged = false;
         this._expanded = null;
         this._menuOpen = false;
         this._renderId = 0;

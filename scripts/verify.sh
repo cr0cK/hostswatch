@@ -1599,6 +1599,25 @@ gsettings set "$HL_SCHEMA" pinned-devices "[('ssh:$LONG', '$LONG')]"
 sleep 0.5
 check "its chip ellipsizes to 12 characters" test "$(shell_eval "$HL_EXT._chips.get('ssh:$LONG').name.text.length")" = 12
 
+begin "SSH devices: a refresh that drops a running device and renames a queued pinned one starts the renamed one once" 60
+ssh_declare "['rnr1']"
+gsettings set "$HL_SCHEMA" pinned-devices "[('ssh:rnr1', 'rnr1'), ('nDEV3', 'build-box'), ('nDEV2', 'nas'), ('nDEV1', 'agent-01')]"
+# This device, rnr1, build-box and nas take the four slots; agent-01 waits for one.
+for target in local rnr1 build-box nas; do
+    fake_set "$target.sleep" 30
+done
+ext_reload
+sleep 3
+check "agent-01 waits: no process for it, the four slots are busy" test "$(fake_count agent-01)" = 0
+fake_status "del d['Peer']['k3']; d['Peer']['k1']['HostName'] = 'agent-02'; d['Peer']['k1']['DNSName'] = 'agent-02.tail1234.ts.net.'"
+shell_eval "$HL_EXT._readStatus(); 'ok'" >/dev/null
+wait_for "$HL_EXT._devices().some(d => d.id === 'nDEV1' && d.name === 'agent-02')" 10
+sleep 3
+check "the renamed device started once, under its new name" test "$(fake_count agent-02)" = 1
+check "and never under the old one" test "$(fake_count agent-01)" = 0
+check "its pin follows the new name" test "$(pins_ids)" = "[('ssh:rnr1', 'rnr1'), ('nDEV3', 'build-box'), ('nDEV2', 'nas'), ('nDEV1', 'agent-02')]"
+check "it has a sample" test "$(shell_eval "$STATE('nDEV1').sample !== null")" = true
+
 # --- Preferences: the SSH devices group (SSH-P2) ------------------------------------------------
 ssh_setting() {
     gsettings get "$HL_SCHEMA" ssh-devices
