@@ -936,6 +936,7 @@ export default class HostswatchExtension extends Extension {
         // A device that leaves the list while its row or action has the focus takes it along.
         const focusedBefore = global.stage.get_key_focus();
         const focusTopBefore = this._listOffset(focusedBefore);
+        const viewHeightBefore = this._scroll.get_transformed_size()[1];
         let focusLost = false;
         for (const [id, entry] of this._entries) {
             if (!listed.has(id)) {
@@ -980,8 +981,11 @@ export default class HostswatchExtension extends Extension {
             this._queueScrollToFocus();
         } else if (focusTopBefore !== null && this._indicator.menu.isOpen) {
             // Content above the focus changed height (a first sample, a pin): follow the focus,
-            // but leave a list the pointer scrolled alone while the focus stays where it was.
-            this._queueScrollToFocus({actor: focusedBefore, top: focusTopBefore});
+            // but leave a list the pointer scrolled alone while the focus stays where it was and
+            // the viewport keeps its height (the status row above it appearing shrinks it).
+            this._queueScrollToFocus({
+                actor: focusedBefore, top: focusTopBefore, viewHeight: viewHeightBefore,
+            });
         }
     }
 
@@ -1012,7 +1016,9 @@ export default class HostswatchExtension extends Extension {
             const ifMoved = this._scrollIfMoved;
             this._scrollIfMoved = null;
             if (focused && this._list?.actor.contains(focused)
-                && (!ifMoved || (focused === ifMoved.actor && this._listOffset(focused) !== ifMoved.top)))
+                && (!ifMoved || (focused === ifMoved.actor
+                    && (this._listOffset(focused) !== ifMoved.top
+                        || this._scroll.get_transformed_size()[1] !== ifMoved.viewHeight))))
                 this._scrollTo(focused);
         });
         this._list.actor.queue_relayout();
