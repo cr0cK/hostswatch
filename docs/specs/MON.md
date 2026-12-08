@@ -3,7 +3,7 @@ code: MON
 status: done
 version: v0.1
 created: 2026-12-06
-amended: [v0.1]
+amended: [v0.1, v0.2]
 tracking: "#3"
 ---
 
@@ -63,7 +63,9 @@ and the preferences window; open it in a browser. Where it and the rules disagre
   else its `HostName`, lowercased.
 - A name is a valid SSH target when it matches `^[a-z0-9][a-z0-9-]{0,62}$`. Any other name is
   shown but never passed to `ssh`, so a name can never be read as an option.
-- Names longer than 12 characters are ellipsized in the top bar; the menu shows them in full.
+- Names longer than 12 characters are ellipsized in the top bar. The menu shows every name in
+  full, unless SSH devices are declared: the menu is then at most 480 px wide, and a row's name
+  that does not fit in its row ellipsizes its end (SSH, SSH devices).
 
 ## Sampling
 
