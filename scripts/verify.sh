@@ -581,13 +581,25 @@ row_in_view() {
 check "the list overflows its view" test "$(shell_eval "$HL_EXT._scroll.vadjustment.upper > $HL_EXT._scroll.vadjustment.page_size")" = true
 focus_first
 last=$(shell_eval "$HL_EXT._devices().length - 1")
-for _ in $(seq 1 "$last"); do key_press Down; done
-sleep 0.5
-check "Down to the last row scrolls it into view" test "$(row_in_view "global.stage.get_key_focus()")" = true
+# After every key, the focused row is the expected one and shows whole.
+step_in_view() {
+    sleep 0.3
+    test "$(shell_eval "global.stage.get_key_focus() === $HL_EXT._entries.get($HL_EXT._devices()[$1].id).row")" = true \
+        && test "$(row_in_view "global.stage.get_key_focus()")" = true
+}
+down_ok=true
+for i in $(seq 1 "$last"); do
+    key_press Down
+    step_in_view "$i" || down_ok=false
+done
+check "every Down lands on the next row, shown whole" test "$down_ok" = true
 check "and the list did scroll" test "$(shell_eval "$HL_EXT._scroll.vadjustment.value > 0")" = true
-for _ in $(seq 1 "$last"); do key_press Up; done
-sleep 0.5
-check "Up back to the first row scrolls it into view" test "$(row_in_view "global.stage.get_key_focus()")" = true
+up_ok=true
+for i in $(seq $((last - 1)) -1 0); do
+    key_press Up
+    step_in_view "$i" || up_ok=false
+done
+check "every Up lands on the previous row, shown whole" test "$up_ok" = true
 check "and the list is back at its top" test "$(shell_eval "$HL_EXT._scroll.vadjustment.value < 1")" = true
 menu_close
 
