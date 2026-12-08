@@ -19,9 +19,10 @@ export const COLLECT_SCRIPT = [
 /**
  * The script run over SSH: the collection script in a loop, with a pause of `$1` seconds after
  * each run. Each run ends with its `@@end` line, so the output is a stream of samples, read as
- * they come over one long-lived connection. It holds no single quote either.
+ * they come over one long-lived connection. It starts with an empty line, so a login banner
+ * without a final newline cannot join the first `@@uptime` marker. It holds no single quote either.
  */
-export const STREAM_SCRIPT = `while :; do\n${COLLECT_SCRIPT}\nsleep "$1" || exit\ndone`;
+export const STREAM_SCRIPT = `echo\nwhile :; do\n${COLLECT_SCRIPT}\nsleep "$1" || exit\ndone`;
 
 // Filesystem types `df -l` leaves out, with the ones the collection script excludes (`-x`), FUSE,
 // and the pseudo filesystems whose size is zero: the local reader never asks their size.

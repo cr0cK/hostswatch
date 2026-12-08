@@ -25,8 +25,8 @@ function fakePs(name, body, tool = 'ps') {
 const env = directory => ({...process.env, PATH: directory ? `${directory}:${process.env.PATH}` : process.env.PATH});
 
 /** The samples of the stream script, run as the SSH wrapper runs it, for `seconds` seconds. */
-function wrapperSamples(seconds, directory) {
-    const result = spawnSync('sh', ['-c', `exec sh -c '${STREAM_SCRIPT}' hostswatch 1`],
+function wrapperSamples(seconds, directory, banner = '') {
+    const result = spawnSync('sh', ['-c', `${banner}exec sh -c '${STREAM_SCRIPT}' hostswatch 1`],
         {env: env(directory), timeout: seconds * 1000, encoding: 'latin1'});
     const blocks = result.stdout.split(/(?<=@@end\n)/).filter(block => block.endsWith('@@end\n'));
     return blocks.map(parseSample);
@@ -104,6 +104,15 @@ test('through the SSH wrapper, two whole samples in a row each have their ps sec
     assert.ok(samples.length >= 2);
     for (const sample of samples)
         assert.equal(sample.processes.length, 3);
+});
+
+test('a login banner without a final newline leaves the first sample whole', {skip: !linux}, () => {
+    const samples = wrapperSamples(2.5, undefined, 'printf Welcome; ');
+    assert.ok(samples.length >= 2);
+    for (const sample of samples) {
+        assert.ok(sample.uptime !== null, 'every sample has its uptime');
+        assert.equal(sample.processes.length, 3);
+    }
 });
 
 test('a ps that prints one line then exits with 124 makes the section n/a', {skip: !linux}, () => {
