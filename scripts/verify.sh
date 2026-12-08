@@ -1625,6 +1625,13 @@ key_press Down
 key_press Right
 key_press Right
 check "the pin action has the focus, at the bottom of the list" focus_is "$ENTRY('ssh:forge').pin"
+check "the action sits at the bottom of the view" test "$(shell_eval "(() => {
+    const [, vt] = $HL_EXT._scroll.get_transformed_position();
+    const [, vh] = $HL_EXT._scroll.get_transformed_size();
+    const [, t] = $ENTRY('ssh:forge').pin.get_transformed_position();
+    const [, h] = $ENTRY('ssh:forge').pin.get_transformed_size();
+    return t >= vt - 1 && t + h <= vt + vh + 1 && vt + vh - (t + h) < 8;
+})()")" = true
 check "the status row is hidden" test "$(shell_eval "$HL_EXT._statusItem.visible")" = false
 # Tailscale is found now, and fails: the status row shows, the list keeps its devices.
 fake_set tailscale.fail "1 failed to connect to local tailscaled"
