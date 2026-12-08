@@ -971,8 +971,7 @@ export default class HostswatchExtension extends Extension {
         } else if (focusTopBefore !== null && this._indicator.menu.isOpen) {
             // Content above the focus changed height (a first sample, a pin): follow the focus,
             // but leave a list the pointer scrolled alone while the focus stays where it was.
-            this._queueScrollToFocus(
-                focusTopBefore === null ? null : {actor: focusedBefore, top: focusTopBefore});
+            this._queueScrollToFocus({actor: focusedBefore, top: focusTopBefore});
         }
     }
 
