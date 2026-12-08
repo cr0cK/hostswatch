@@ -421,51 +421,210 @@ before=$(fake_samples nas)
 sleep 6
 check "an unpinned device is not sampled while the menu is closed" test "$(fake_samples nas)" = "$before"
 
-begin "Pinning: pin from the menu, the chip appears; unpin, it goes" 2
+# The key focus is an actor of the menu: asserted after each key, never set by grab_key_focus().
+focus_is() {
+    test "$(shell_eval "global.stage.get_key_focus() === $1")" = true
+}
+# Gives the first row the key focus as the Shell does when a key opens the menu.
+focus_first() {
+    shell_eval "$HL_EXT._indicator.menu.actor.navigate_focus(null, imports.gi.St.DirectionType.TAB_FORWARD, false); 'ok'" >/dev/null
+    sleep 0.3
+}
+# Presses Down until the key focus is on an actor, at most 12 times.
+down_to() {
+    local _
+    for _ in $(seq 12); do
+        focus_is "$1" && return 0
+        key_press Down
+    done
+    focus_is "$1"
+}
+
+begin "Rows: no pin button, and this device's row reads its name then a dim tag" 2
+ext_reload
+menu_open
+wait_for "$STATE('nDEV2').sample !== null" 20
+check "no row holds a button" test "$(shell_eval "[...$HL_EXT._entries.values()]
+    .some(e => e.row.get_children().some(c => c instanceof imports.gi.St.Button))")" = false
+check "this device's row reads <name> · this device" \
+    test "$(shell_eval "[$ROW.nameLabel.text, $ROW.tagLabel.text].join('')")" = "atlas · this device"
+check "the tag is dim" test "$(shell_eval "$ROW.tagLabel.opacity")" = 170
+check "a tailnet device's row has no tag" test "$(shell_eval "$ENTRY('nDEV2').row.tagLabel.text")" = ""
+menu_shot "$SHOTS/menu-tags.png"
+menu_close
+
+begin "Action line: Open htop and the pin action under the details of a tailnet device; Open htop only for this device" 2
+ext_reload
+menu_open
+wait_for "$STATE('nDEV2').sample !== null" 20
+expand nDEV2
+LINE="$ENTRY('nDEV2')"
+check "the line holds Open htop then Pin to top bar, right below the details" test "$(shell_eval "(() => {
+    const children = $HL_EXT._list.box.get_children();
+    const e = $LINE;
+    return [e.actions.visible, e.open.caption.text, e.pin.caption.text, e.pin.visible,
+        children.indexOf(e.actions) === children.indexOf(e.details.item) + 1].join('|');
+})()")" = "true|Open htop|Pin to top bar|true|true"
+expand local
+check "this device's line holds Open htop only" test "$(shell_eval "(() => {
+    const e = $ENTRY('local');
+    return [e.actions.visible, e.open.visible, e.pin.visible].join('|');
+})()")" = "true|true|false"
+expand nDEV2
+pointer_park
+menu_shot "$SHOTS/menu-actions-unpinned.png"
+menu_close
+
+begin "Pinning: the pointer pins from the action line, the menu stays open, and it unpins again" 2
 gsettings reset "$HL_SCHEMA" pinned-devices
 ext_reload
 menu_open
 wait_for "$STATE('nDEV2').sample !== null" 20
-expand nDEV1
-PIN="$ENTRY('nDEV2').row.pinButton"
-pointer_park
-check "an unpinned row hides its pin" test "$(shell_eval "$PIN.opacity")" = 0
-check "and it does not react, so a tap there expands the row" test "$(shell_eval "$PIN.reactive")" = false
-pointer_move_to "$ENTRY('nDEV2').row.nameLabel"
-check "hovering the row shows its pin, dimmed" test "$(shell_eval "$PIN.opacity")" = 170
-menu_shot "$SHOTS/menu-pin-hover.png"
+expand nDEV2
+PIN="$ENTRY('nDEV2').pin"
 pointer_click "$PIN"
 sleep 0.5
-check "clicking the pin stores the device" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
-check "the menu stays open, and the expanded row is still agent-01" \
-    test "$(shell_eval "$HL_EXT._indicator.menu.isOpen && $HL_EXT._expanded === 'nDEV1'")" = true
+check "clicking the pin action stores the device" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+check "the menu stays open, and the row is still expanded" \
+    test "$(shell_eval "$HL_EXT._indicator.menu.isOpen && $HL_EXT._expanded === 'nDEV2' && $ENTRY('nDEV2').details.item.visible")" = true
+check "its text switched to Unpin from top bar" test "$(shell_eval "$PIN.caption.text")" = "Unpin from top bar"
+check "its accessible name is its text" test "$(shell_eval "$PIN.accessible_name")" = "Unpin from top bar"
 check "a chip shows for it" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = true
 pointer_park
-check "a pinned row shows its pin at full opacity" test "$(shell_eval "$PIN.opacity")" = 255
-check "its accessible name is Unpin from top bar" \
-    test "$(shell_eval "$PIN.accessible_name")" = "Unpin from top bar"
-check "this device's row has no pin" test "$(shell_eval "$ENTRY('local').row.pinButton.visible")" = false
+menu_shot "$SHOTS/menu-actions-pinned.png"
 pointer_click "$PIN"
 sleep 0.5
 check "clicking it again unpins" test "$(pins_ids)" = "@a(ss) []"
 check "and removes its chip" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = false
-pointer_park
-shell_eval "$ENTRY('nDEV2').row.grab_key_focus(); 'ok'" >/dev/null
-sleep 0.2
-check "a focused row shows its pin" test "$(shell_eval "$PIN.opacity")" = 170
-shell_eval "(() => {
-    const keyboard = (global.stage.context?.get_backend?.() ?? Clutter.get_default_backend())
-        .get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
-    const t = GLib.get_monotonic_time();
-    keyboard.notify_keyval(t, Clutter.KEY_p, Clutter.KeyState.PRESSED);
-    keyboard.notify_keyval(t + 2000, Clutter.KEY_p, Clutter.KeyState.RELEASED);
-    return 'ok';
-})()" >/dev/null
+check "the row is still expanded" test "$(shell_eval "$HL_EXT._expanded")" = nDEV2
+menu_close
+
+begin "Pinning: the keyboard reaches the action line, pins, and keeps the focus on the action through the move" 2
+gsettings reset "$HL_SCHEMA" pinned-devices
+ext_reload
+menu_open
+wait_for "$STATE('nDEV2').sample !== null" 20
+expand nDEV2
+# A short list, so that the pin moving nas up scrolls it.
+shell_eval "$HL_EXT._scroll.style = 'max-height: 150px;'; 'ok'" >/dev/null
+focus_first
+check "the first row has the focus" focus_is "$ROW"
+down_to "$ENTRY('nDEV2').row"
+check "Down reaches the expanded row" focus_is "$ENTRY('nDEV2').row"
+key_press Down
+check "Down goes past the details to Open htop" focus_is "$ENTRY('nDEV2').open"
+key_press Right
+check "Right moves to the pin action" focus_is "$ENTRY('nDEV2').pin"
+key_press Right
+check "Right on the last action leaves the focus in place" focus_is "$ENTRY('nDEV2').pin"
+check "and the menu open" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = true
+key_press Return
 sleep 0.5
-check "P on the focused row pins it" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+check "Enter pins the device" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+check "the focus is still on the pin action" focus_is "$ENTRY('nDEV2').pin"
+check "the menu is open and the row expanded" \
+    test "$(shell_eval "$HL_EXT._indicator.menu.isOpen && $HL_EXT._expanded === 'nDEV2'")" = true
+check "its text switched to Unpin from top bar" test "$(shell_eval "$ENTRY('nDEV2').pin.caption.text")" = "Unpin from top bar"
+check "the device moved up the list: nas is now right after this device" \
+    test "$(shell_eval "$HL_EXT._devices().map(d => d.name).slice(0, 2).join(',')")" = "atlas,nas"
+check "and its row, details, and action line moved with it" test "$(shell_eval "(() => {
+    const children = $HL_EXT._list.box.get_children();
+    const index = id => children.indexOf($ENTRY(id).row);
+    return [index('nDEV2'), children.indexOf($ENTRY('nDEV2').details.item) - index('nDEV2'),
+        children.indexOf($ENTRY('nDEV2').actions) - index('nDEV2'), index('nDEV1') - index('nDEV2')].join('|');
+})()")" = "3|1|2|3"
+check "a chip shows for it" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = true
+check "the focused action is inside the scrolled list" test "$(shell_eval "(() => {
+    const [, vt] = $HL_EXT._scroll.get_transformed_position();
+    const [, vh] = $HL_EXT._scroll.get_transformed_size();
+    const [, t] = $ENTRY('nDEV2').pin.get_transformed_position();
+    const [, h] = $ENTRY('nDEV2').pin.get_transformed_size();
+    return t >= vt - 1 && t + h <= vt + vh + 1;
+})()")" = true
+key_press Return
+sleep 0.5
+check "Enter again unpins" test "$(pins_ids)" = "@a(ss) []"
+check "with the focus still on the action" focus_is "$ENTRY('nDEV2').pin"
+key_press space
+sleep 0.5
+check "Space pins as well" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
+key_press Left
+check "Left moves back to Open htop" focus_is "$ENTRY('nDEV2').open"
+key_press Left
+check "Left on the first action leaves the focus in place" focus_is "$ENTRY('nDEV2').open"
+check "and the menu open" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = true
+key_press Up
+check "Up goes back to the row" focus_is "$ENTRY('nDEV2').row"
+key_press Down
+key_press Down
+check "Down from an action goes to the next row" focus_is "$ENTRY('nDEV1').row"
 gsettings reset "$HL_SCHEMA" pinned-devices
 sleep 0.5
+menu_close
+
+begin "Pinning: an action that becomes insensitive, or goes away, hands the focus to its row" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nX1', 'gone-1'), ('nX2', 'gone-2'), ('nX3', 'gone-3')]"
+ext_reload
+menu_open
+wait_for "$STATE('nDEV3').sample !== null" 20
+expand nDEV3
+focus_first
+down_to "$ENTRY('nDEV3').row"
+key_press Down
+key_press Right
+check "the pin action of build-box has the focus" focus_is "$ENTRY('nDEV3').pin"
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nX1', 'gone-1'), ('nX2', 'gone-2'), ('nX3', 'gone-3'), ('nDEV2', 'nas')]"
+sleep 0.5
+check "pinned elsewhere until the top bar is full, it reads Top bar full and the focus is back on the row" \
+    test "$(shell_eval "[$ENTRY('nDEV3').pin.caption.text, global.stage.get_key_focus() === $ENTRY('nDEV3').row].join('|')")" = "Top bar full (5 pinned)|true"
+gsettings reset "$HL_SCHEMA" pinned-devices
+sleep 0.5
+terminals_set
+shell_eval "$HL_EXT._terminal = $HL_EXT._chooseTerminal(); $HL_EXT._render(); 'ok'" >/dev/null
+key_press Down
+check "with no terminal, Down from the row skips Open htop and lands on the pin action" focus_is "$ENTRY('nDEV3').pin"
+
+begin "Pinning: a device that goes offline while its action has the focus hands the focus to its row" 2
+ext_reload
+menu_open
+wait_for "$STATE('nDEV2').sample !== null" 20
+expand nDEV2
+focus_first
+down_to "$ENTRY('nDEV2').row"
+key_press Down
+check "Open htop of nas has the focus" focus_is "$ENTRY('nDEV2').open"
+fake_status "d['Peer']['k2']['Online'] = False"
+shell_eval "$HL_EXT._readStatus(); 'ok'" >/dev/null
+wait_for "!$HL_EXT._devices().find(d => d.id === 'nDEV2').online" 10
+sleep 0.5
+check "its action line is gone and the focus is on its row" \
+    test "$(shell_eval "[$ENTRY('nDEV2').actions.visible, global.stage.get_key_focus() === $ENTRY('nDEV2').row].join('|')")" = "false|true"
+expand nDEV1
+focus_first
+down_to "$ENTRY('nDEV1').row"
+key_press Down
+check "Open htop of agent-01 has the focus" focus_is "$ENTRY('nDEV1').open"
+fake_status "del d['Peer']['k1']"
+shell_eval "$HL_EXT._readStatus(); 'ok'" >/dev/null
+wait_for "!$HL_EXT._devices().some(d => d.id === 'nDEV1')" 10
+sleep 0.5
+check "a device that leaves the list hands the focus to the first row" focus_is "$ROW"
+menu_close
+
+begin "Pinning: P on a focused offline row pins it, and its row has no action line" 2
+gsettings reset "$HL_SCHEMA" pinned-devices
+ext_reload
+menu_open
+wait_for "$STATE('nDEV2').sample !== null" 20
+focus_first
+down_to "$ENTRY('nDEV5').row"
+check "Down reaches the offline row" focus_is "$ENTRY('nDEV5').row"
+key_press p
+check "P pins it" test "$(pins_ids)" = "[('nDEV5', 'old-laptop')]"
+key_press p
+check "P again unpins it" test "$(pins_ids)" = "@a(ss) []"
 expand nDEV5
+check "an offline device has no action line" test "$(shell_eval "$ENTRY('nDEV5').actions.visible")" = false
 pointer_click "$ENTRY('nDEV5').row"
 sleep 0.3
 check "clicking an offline device's row changes nothing, even when it is the expanded one" \
@@ -579,10 +738,31 @@ ext_reload
 wait_for "$STATE('nDEV2').sample !== null" 20
 sleep 0.5
 menu_open
-pointer_move_to "$ENTRY('nDEV3').row.nameLabel"
-check "with the top bar full, a hovered unpinned row shows no pin" \
-    test "$(shell_eval "$ENTRY('nDEV3').row.pinButton.opacity")" = 0
-check "and its pin does not react" test "$(shell_eval "$ENTRY('nDEV3').row.pinButton.reactive")" = false
+expand nDEV3
+check "with the top bar full, a sixth device's pin action reads Top bar full (5 pinned), insensitive" \
+    test "$(shell_eval "(() => {
+        const pin = $ENTRY('nDEV3').pin;
+        return [pin.caption.text, pin.reactive, pin.can_focus].join('|');
+    })()")" = "Top bar full (5 pinned)|false|false"
+focus_first
+down_to "$ENTRY('nDEV3').row"
+stored=$(pins_ids)
+key_press p
+check "P does nothing on its row" test "$(pins_ids)" = "$stored"
+key_press Down
+check "Down from its row lands on Open htop" focus_is "$ENTRY('nDEV3').open"
+key_press Right
+check "Right stays on Open htop: the pin action takes no focus" focus_is "$ENTRY('nDEV3').open"
+pointer_park
+menu_shot "$SHOTS/menu-actions-full.png"
+terminals_set
+shell_eval "$HL_EXT._terminal = $HL_EXT._chooseTerminal(); $HL_EXT._render(); 'ok'" >/dev/null
+check "with no terminal and 5 pinned, no action of the line is sensitive" \
+    test "$(shell_eval "[$ENTRY('nDEV3').open.reactive, $ENTRY('nDEV3').pin.reactive].join('|')")" = "false|false"
+down_to "$ENTRY('nDEV3').row"
+key_press Down
+check "Down from the row skips the line, to the next row" focus_is "$ENTRY('nDEV6').row"
+terminals_set ptyxis
 check "six chips are made" test "$(shell_eval "$HL_EXT._chipBox.get_n_children()")" = 6
 shown=$(shell_eval "$HL_EXT._chipBox.get_children().filter(c => c.visible).length")
 check "this device's chip shows first, then the pins in order, as a prefix ($shown shown)" \
@@ -766,17 +946,17 @@ open_expanded() {
 begin "Open htop: the pointer closes the menu, then runs the terminal with the program for this device" 2
 wait_state "s.sample !== null"
 open_expanded local
-check "the item reads Open htop, sensitive, right below the details" test "$(shell_eval "(() => {
+check "the button reads Open htop, sensitive, in the line right below the details" test "$(shell_eval "(() => {
     const children = $HL_EXT._list.box.get_children();
-    const item = $OPEN;
-    return [item.label.text, item.reactive, item.visible,
+    const item = $ENTRY('local').actions;
+    return [$OPEN.caption.text, $OPEN.reactive, item.visible,
         children.indexOf(item) === children.indexOf($DETAILS.item) + 1].join('|');
 })()")" = "Open htop|true|true|true"
 pointer_park
 menu_shot "$SHOTS/menu-htop.png"
 pointer_click "$OPEN"
 wait_terminal 1
-check "the item's label is its accessible label" test "$(shell_eval "$OPEN.label_actor === $OPEN.label")" = true
+check "the item's label is its accessible label" test "$(shell_eval "$OPEN.accessible_name === $OPEN.caption.text")" = true
 check "the fake terminal ran once, the automatic ptyxis, with its arguments and the program" \
     test "$(term_get 1 "r['name']"):$(term_argv 1)" = "ptyxis:$(json_args --new-window -- "${LOCAL_PROGRAM[@]}")"
 check "the menu was closed when it ran" test "$(term_get 1 "r['menuOpen']")" = False
@@ -803,9 +983,9 @@ check "the menu was closed when it ran" test "$(term_get 1 "r['menuOpen']")" = F
 check "the menu is closed" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = false
 # A device that cannot be watched has no item; even if one were activated, no name that is not a
 # valid SSH target reaches ssh.
-check "the item of a device with no SSH name is hidden, and yet reactive" \
-    test "$(shell_eval "[$ENTRY('nDEV6').open.visible, $ENTRY('nDEV6').open.reactive].join('|')")" = "false|true"
-shell_eval "$ENTRY('nDEV6').open.activate(); 'ok'" >/dev/null
+check "the action line of a device with no SSH name is hidden, and its button yet reactive" \
+    test "$(shell_eval "[$ENTRY('nDEV6').actions.visible, $ENTRY('nDEV6').open.reactive].join('|')")" = "false|true"
+shell_eval "$ENTRY('nDEV6').open.emit('clicked', 0); 'ok'" >/dev/null
 sleep 1
 check "activating it anyway runs nothing" test "$(term_count)" = 1
 
@@ -814,7 +994,7 @@ wait_state "s.sample !== null"
 open_expanded local
 # A menu that refuses to close: the activation closes it, and nothing may run before it has.
 shell_eval "globalThis.__menuClose = $HL_EXT._indicator.menu.close; $HL_EXT._indicator.menu.close = () => {}; 'ok'" >/dev/null
-shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
 sleep 1.5
 check "with the menu still open, no terminal has run" test "$(term_count)" = 0
 shell_eval "delete $HL_EXT._indicator.menu.close; $HL_EXT._indicator.menu.close(); 'ok'" >/dev/null
@@ -825,7 +1005,7 @@ begin "Open htop: an activation whose menu has not closed when the extension is 
 wait_state "s.sample !== null"
 open_expanded local
 shell_eval "$HL_EXT._indicator.menu.close = () => {}; 'ok'" >/dev/null
-shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
 # The real close comes back: the shell closes the menu itself while it destroys it, which must not
 # open the terminal.
 shell_eval "delete $HL_EXT._indicator.menu.close; Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
@@ -840,8 +1020,8 @@ shell_eval "GLib.setenv('HOSTSWATCH_TERMINAL_PATH', '$(python3 -c 'import os, sy
 check "the search path is relative now" test "$(shell_eval "GLib.getenv('HOSTSWATCH_TERMINAL_PATH')[0] !== '/'")" = true
 ext_reload
 open_expanded local
-check "the terminal is found through the relative entry" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "true|Open htop"
-shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+check "the terminal is found through the relative entry" test "$(shell_eval "[$OPEN.reactive, $OPEN.caption.text].join('|')")" = "true|Open htop"
+shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
 wait_terminal 1
 check "and it is run by its absolute path" test "$(term_get 1 "r['exe']")" = "$HOSTSWATCH_TERMINAL_PATH/ptyxis"
 shell_eval "GLib.setenv('HOSTSWATCH_TERMINAL_PATH', '$HOSTSWATCH_TERMINAL_PATH', true); 'ok'" >/dev/null
@@ -850,7 +1030,7 @@ begin "Open htop: the item shows while the first sample runs, after a failed fir
 fake_set local.sleep 4
 ext_reload
 open_expanded local
-check "while the first sample runs: the details read Sampling… and the item is there" test "$(shell_eval "[$DETAILS.sampling.visible, $OPEN.visible, $OPEN.reactive, $OPEN.label.text].join('|')")" = "true|true|true|Open htop"
+check "while the first sample runs: the details read Sampling… and the item is there" test "$(shell_eval "[$DETAILS.sampling.visible, $ENTRY('local').actions.visible, $OPEN.reactive, $OPEN.caption.text].join('|')")" = "true|true|true|Open htop"
 pointer_park
 menu_shot "$SHOTS/menu-htop-sampling.png"
 menu_close
@@ -859,11 +1039,11 @@ fake_set local.fail "2 sh: boom"
 ext_reload
 wait_state "s.error !== null"
 open_expanded local
-check "the error shows and the item is there" test "$(shell_eval "[$DETAILS.error.visible, $OPEN.visible, $OPEN.reactive, $OPEN.label.text].join('|')")" = "true|true|true|Open htop"
+check "the error shows and the item is there" test "$(shell_eval "[$DETAILS.error.visible, $ENTRY('local').actions.visible, $OPEN.reactive, $OPEN.caption.text].join('|')")" = "true|true|true|Open htop"
 pointer_park
 menu_shot "$SHOTS/menu-htop-failed.png"
 terminals_set ptyxis
-shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
 wait_terminal 1
 check "it still opens the terminal, where the error can be answered" test "$(term_get 1 "r['name']")" = ptyxis
 begin "Open htop: with stale values" 2
@@ -871,13 +1051,13 @@ wait_state "s.sample !== null"
 fake_set local.fail "1 oops"
 wait_state "s.stale"
 open_expanded local
-check "the stale details and the item are there" test "$(shell_eval "[$DETAILS.updated.visible, $OPEN.visible, $OPEN.reactive].join('|')")" = "true|true|true"
+check "the stale details and the item are there" test "$(shell_eval "[$DETAILS.updated.visible, $ENTRY('local').actions.visible, $OPEN.reactive].join('|')")" = "true|true|true"
 pointer_park
 menu_shot "$SHOTS/menu-htop-stale.png"
 menu_close
-check "the item goes with the details when the device is collapsed" test "$(shell_eval "(() => {
+check "the action line goes with the details when the device is collapsed" test "$(shell_eval "(() => {
     $HL_EXT._expanded = null; $HL_EXT._render();
-    return [$DETAILS.item.visible, $OPEN.visible].join('|');
+    return [$DETAILS.item.visible, $ENTRY('local').actions.visible].join('|');
 })()")" = "false|false"
 
 begin "Open htop: the automatic choice follows the table's order"
@@ -887,7 +1067,7 @@ for i in 0 1 2 3; do
     # Every terminal from this one on is installed: the first of the table wins.
     terminals_set "${names[@]:i}"
     open_expanded local
-    shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+    shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
     wait_terminal $((i + 1))
     # shellcheck disable=SC2086
     check "with ${names[i]} the first found, it runs with ${args[i]:-no argument} before the program" \
@@ -899,7 +1079,7 @@ ln -sf "$HL_ROOT/scripts/fake-terminal" "$WORK/bin/kitty"
 gsettings set "$HL_SCHEMA" terminal-command "kitty --title 'two words' --"
 sleep 0.5
 open_expanded local
-shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
 wait_terminal 1
 check "the set command runs, split by GLib's shell parser, before the program" \
     test "$(term_get 1 "r['name']"):$(term_argv 1)" = "kitty:$(json_args --title 'two words' -- "${LOCAL_PROGRAM[@]}")"
@@ -909,10 +1089,10 @@ begin "Open htop: an unclosed quote counts as no terminal"
 gsettings set "$HL_SCHEMA" terminal-command "kitty --title 'x"
 sleep 0.5
 open_expanded local
-check "the item is insensitive and reads no terminal found" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "false|Open htop: no terminal found"
+check "the item is insensitive and reads no terminal found" test "$(shell_eval "[$OPEN.reactive, $OPEN.caption.text].join('|')")" = "false|Open htop: no terminal found"
 pointer_park
 menu_shot "$SHOTS/menu-no-terminal.png"
-shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
 sleep 1
 check "activating it runs nothing" test "$(term_count)" = 0
 check "the menu stays open" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = true
@@ -922,16 +1102,16 @@ begin "Open htop: a command that splits into nothing, and a search path with no 
 gsettings set "$HL_SCHEMA" terminal-command "   "
 sleep 0.5
 open_expanded local
-check "a blank command is no terminal" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "false|Open htop: no terminal found"
+check "a blank command is no terminal" test "$(shell_eval "[$OPEN.reactive, $OPEN.caption.text].join('|')")" = "false|Open htop: no terminal found"
 menu_close
 gsettings reset "$HL_SCHEMA" terminal-command
 terminals_set
 open_expanded local
-check "an empty search path finds none: the item is insensitive" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "false|Open htop: no terminal found"
+check "an empty search path finds none: the item is insensitive" test "$(shell_eval "[$OPEN.reactive, $OPEN.caption.text].join('|')")" = "false|Open htop: no terminal found"
 menu_close
 terminals_set kgx
 open_expanded local
-check "a terminal installed since is found when the menu opens" test "$(shell_eval "[$OPEN.reactive, $OPEN.label.text].join('|')")" = "true|Open htop"
+check "a terminal installed since is found when the menu opens" test "$(shell_eval "[$OPEN.reactive, $OPEN.caption.text].join('|')")" = "true|Open htop"
 menu_close
 
 begin "Open htop: a terminal that cannot start, or exits with 1 at once, is notified"
@@ -939,7 +1119,7 @@ clear_notices
 gsettings set "$HL_SCHEMA" terminal-command "nonesuch-terminal --"
 sleep 0.5
 open_expanded local
-shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
 wait_for "Main.messageTray.getSources().flatMap(s => s.notifications).length > 0" 10
 check "a missing program shows the notification with the error" \
     grep -qE '^Hostswatch: could not open a terminal: .*nonesuch-terminal' <<<"$(notices)"
@@ -948,7 +1128,7 @@ gsettings reset "$HL_SCHEMA" terminal-command
 fake_set terminal.exit 1
 sleep 0.5
 open_expanded local
-shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
 wait_for "Main.messageTray.getSources().flatMap(s => s.notifications).length > 0" 10
 check "a fake that exits with 1 at once shows the notification with the status" \
     grep -qE '^Hostswatch: could not open a terminal: .*code 1' <<<"$(notices)"
@@ -958,14 +1138,14 @@ clear_notices
 fake_set terminal.exit 1
 fake_set terminal.delay 6
 open_expanded local
-shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
 wait_terminal 1
 sleep 9
 check "a fake that exits with 1 after 6 s shows none" test "$(notices)" = ""
 fake_unset terminal.exit
 fake_unset terminal.delay
 open_expanded local
-shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
 wait_terminal 2
 sleep 2
 check "a fake that exits with 0 shows none" test "$(notices)" = ""
@@ -976,7 +1156,7 @@ fake_set terminal.hold 1
 for after in disable reload; do
     rm -f "$HOSTSWATCH_FAKE_DIR/terminal.pid"
     open_expanded local
-    shell_eval "$OPEN.activate(); 'ok'" >/dev/null
+    shell_eval "$OPEN.emit('clicked', 0); 'ok'" >/dev/null
     for _ in $(seq 50); do
         [[ -s $HOSTSWATCH_FAKE_DIR/terminal.pid ]] && break
         sleep 0.2
