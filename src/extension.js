@@ -897,8 +897,12 @@ export default class HostswatchExtension extends Extension {
         this._statusLabel.text = this._status.reason ? `Tailscale unavailable: ${this._status.reason}` : '';
         const devices = this._devices();
         const listed = new Set(devices.map(d => d.id));
+        // A device that leaves the list while its row or action has the focus takes it along.
+        const focusedBefore = global.stage.get_key_focus();
+        let focusLost = false;
         for (const [id, entry] of this._entries) {
             if (!listed.has(id)) {
+                focusLost ||= [entry.row, entry.open, entry.pin].includes(focusedBefore);
                 entry.row.destroy();
                 entry.details.item.destroy();
                 entry.actions.destroy();
@@ -929,6 +933,10 @@ export default class HostswatchExtension extends Extension {
                 target.grab_key_focus();
                 this._queueScrollToFocus();
             }
+        }
+        if (focusLost && this._indicator.menu.isOpen) {
+            this._entries.get(devices[0]?.id)?.row.grab_key_focus();
+            this._queueScrollToFocus();
         }
         if (this._scrollToFocus) {
             this._scrollToFocus = false;

@@ -599,6 +599,16 @@ wait_for "!$HL_EXT._devices().find(d => d.id === 'nDEV2').online" 10
 sleep 0.5
 check "its action line is gone and the focus is on its row" \
     test "$(shell_eval "[$ENTRY('nDEV2').actions.visible, global.stage.get_key_focus() === $ENTRY('nDEV2').row].join('|')")" = "false|true"
+expand nDEV1
+focus_first
+down_to "$ENTRY('nDEV1').row"
+key_press Down
+check "Open htop of agent-01 has the focus" focus_is "$ENTRY('nDEV1').open"
+fake_status "del d['Peer']['k1']"
+shell_eval "$HL_EXT._readStatus(); 'ok'" >/dev/null
+wait_for "!$HL_EXT._devices().some(d => d.id === 'nDEV1')" 10
+sleep 0.5
+check "a device that leaves the list hands the focus to the first row" focus_is "$ROW"
 menu_close
 
 begin "Pinning: P on a focused offline row pins it, and its row has no action line" 2
