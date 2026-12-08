@@ -16,6 +16,7 @@ import {SSH_OPTIONS} from '../src/ssh.js';
 
 const MAX_GAP_POINTS = 1;
 const TIME_LIMIT_MS = 30000;
+const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FREE_END = '@@free-end';
 // The errors whose text names the device and nothing it resolves to; any other failure prints its kind.
 const SAFE_KINDS = ['host key', 'SSH refused', 'no DNS'];
@@ -25,10 +26,11 @@ function fail(text) {
     process.exit(1);
 }
 
-/** Memory used in percent from the `Mem:` line of `free -b`, or null. */
+/** Memory used in percent from the last `Mem:` line of `free -b`, or null. */
 export function freeUsedPercent(text) {
     // The six columns of `free -b`, each a whole number: a reading that is not is no reading.
-    const match = /^Mem:[ \t]+(\d+)(?:[ \t]+\d+){4}[ \t]+(\d+)[ \t]*$/m.exec(text);
+    // The last one: what the remote shell printed at its start comes before the output of free.
+    const match = [...text.matchAll(/^Mem:[ \t]+(\d+)(?:[ \t]+\d+){4}[ \t]+(\d+)[ \t]*$/gm)].at(-1);
     if (!match)
         return null;
     const total = Number(match[1]);
@@ -47,7 +49,7 @@ function main(name) {
     const remote = `exec sh -c 'LC_ALL=C free -b\necho ${FREE_END}\n${COLLECT_SCRIPT}'`;
     const argv = [...SSH_OPTIONS, '-o', 'ControlMaster=no', '-o', 'ControlPath=none', name, remote];
     const run = spawnSync('ssh', argv, {
-        encoding: 'utf8', timeout: TIME_LIMIT_MS, stdio: ['ignore', 'pipe', 'pipe'],
+        encoding: 'utf8', timeout: TIME_LIMIT_MS, maxBuffer: MAX_OUTPUT_BYTES, stdio: ['ignore', 'pipe', 'pipe'],
     });
     if (run.error) {
         if (run.error.code === 'ENOENT')

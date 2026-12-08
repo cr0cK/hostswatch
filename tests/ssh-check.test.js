@@ -52,6 +52,8 @@ test('free -b is read as MemTotal - MemAvailable', () => {
     assert.equal(freeUsedPercent('Mem: 100 0 0 0 0'), null, 'no available column');
     assert.equal(freeUsedPercent('Mem: 100 0 0 0 0\n58'), null, 'a number on the next line is no column');
     assert.equal(freeUsedPercent(`Mem: ${'9'.repeat(310)} 0 0 0 0 1`), null, 'a number too big to be one');
+    const banner = 'Mem: 100 0 0 0 0 10\n';
+    assert.equal(freeUsedPercent(`${banner}${text}`), freeUsedPercent(text), 'the last row is free\'s own');
 });
 
 test('the check passes when Hostswatch and free -b agree', () => {
