@@ -301,6 +301,20 @@ test('a follow-up waits for a free place under the cap, behind what is queued', 
     assert.equal(h.pending.length, 4);
 });
 
+test('a target queued for a free slot reports sampling, one that is not a target does not', () => {
+    const h = harness();
+    h.sampler.setTargets(['a', 'b', 'c', 'd', 'e']);
+    assert.deepEqual(h.calls, ['a', 'b', 'c', 'd']);
+    assert.equal(h.sampler.state('e').sampling, true, 'e waits for a slot');
+    assert.equal(h.sampler.state('other').sampling, false);
+    h.sampler.setTargets(['a', 'b', 'c', 'd']);
+    assert.equal(h.sampler.state('e').sampling, false, 'e left the targets');
+    h.sampler.setTargets(['a', 'b', 'c', 'd', 'f']);
+    assert.equal(h.sampler.state('f').sampling, true);
+    h.sampler.destroy();
+    assert.equal(h.sampler.state('f').sampling, false, 'destroyed');
+});
+
 test('a queued device forgotten with a target change starts once, when the slot frees', async () => {
     const h = harness();
     const ids = ['a', 'b', 'c', 'd', 'e'];
