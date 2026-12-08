@@ -27,7 +27,8 @@ new `src/*.js` and `src/*.svg` files on its own.
 | `src/views.js` | A chip's view as plain values, so a render touches an actor only when it changed (pure) |
 | `src/terminal.js` | Open htop: the fixed `HOLD_SCRIPT` and `HTOP_SCRIPT`, the terminal choice, the program's argument array (pure; search path, executable test, and shell-line parser injected) |
 | `src/terminal-env.js` | The host side of that choice (`HOSTSWATCH_TERMINAL_PATH`, `GLib.shell_parse_argv`), shared by the extension and its preferences |
-| `src/devices.js` | The device list from `tailscale status --json`, names, SSH targets, menu order, pins (pure) |
+| `src/devices.js` | The device list from `tailscale status --json` and the declared SSH devices, names, SSH targets and SSH names, menu order, pins, the status line rule (pure) |
+| `src/ssh.js` | The `ssh` options of every sample, shared with `scripts/ssh-check.js` (pure) |
 | `src/stylesheet-dark.css`, `src/stylesheet-light.css` | Chip and menu colours; the Shell loads the one for its style, so each is complete |
 | `src/schemas/` | GSettings schema; settings live under `org.gnome.shell.extensions.hostswatch` |
 | `tests/` | `node --test` suites for the pure modules; `tests/fixtures/` holds fictional `/proc` output |
@@ -35,6 +36,7 @@ new `src/*.js` and `src/*.svg` files on its own.
 | `scripts/fake-collect` | Stand-in for `sh` and `ssh`, answering synthetic samples per target (see its header) |
 | `scripts/fake-terminal` | Stand-in for a terminal, linked under the terminals' names in `HOSTSWATCH_TERMINAL_PATH`; records its call (see its header) |
 | `scripts/fake-tailscale` | Stand-in for `tailscale status --json`, from `tests/fixtures/status.json` |
+| `scripts/ssh-check.sh` | Checks one SSH device for real (`free -b` against the collection script, in one `ssh` session); `tests/ssh-check.test.js` runs it against the fake. Never run it against a machine without the owner |
 | `scripts/verify.sh` | Headless GNOME Shell scenarios against the fake; prints PASS or FAIL per check |
 | `scripts/screenshots.sh` | Regenerates `docs/screenshots/` from the fake |
 | `scripts/sandbox.sh` | Windowed, isolated GNOME Shell running the checkout; `--fake` uses the fake |
@@ -84,6 +86,10 @@ every user-visible behavior you add, and look at the screenshots. The recipe, if
   packs and boots a new one each run); disabling and re-enabling keeps running the old code.
 - `Clutter.get_default_backend()` is gone from Shell 51: the virtual pointer comes from
   `global.stage.context.get_backend().get_default_seat()` (`pointer_create`).
+- `HOSTSWATCH_COMMAND_PATH`, read at enable, replaces `PATH` for finding `ssh` and `tailscale`:
+  `headless.sh` exports it as the directory of the fakes, so the host's own `tailscale` is never
+  found, and a scenario points it at a directory holding `ssh` only (`GLib.setenv`, then
+  `ext_reload`) to run without Tailscale.
 - `HOSTSWATCH_TERMINAL_PATH` replaces `PATH` for the automatic terminal choice, in the Shell and in
   the preferences window alike: `headless.sh` exports it before the session starts, set to a
   directory of fake terminals (`terminals_set` changes them), so no terminal of the host is seen.

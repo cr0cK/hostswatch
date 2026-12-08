@@ -56,6 +56,9 @@ headless_reexec() {
     ln -s "$HL_ROOT/scripts/fake-collect" "$WORK/bin/ssh"
     ln -s "$HL_ROOT/scripts/fake-tailscale" "$WORK/bin/tailscale"
     export PATH=$WORK/bin:$PATH
+    # The directory the extension finds `ssh` and `tailscale` in, in place of PATH: the host's own
+    # `tailscale` is never found, and a scenario points it at a directory of other fakes.
+    export HOSTSWATCH_COMMAND_PATH=$WORK/bin
     exec dbus-run-session -- "$0" "$@"
 }
 
@@ -199,6 +202,21 @@ key_press() {
     sleep 0.4
 }
 
+# Types text on the virtual keyboard into the focused window, in one go: letters, digits, and . - @ : and space.
+type_text() {
+    shell_eval "(() => {
+        const names = {'.': 'period', '-': 'minus', '@': 'at', ':': 'colon', ' ': 'space'};
+        let t = GLib.get_monotonic_time();
+        for (const c of '$1') {
+            const key = Clutter['KEY_' + (names[c] ?? c)];
+            globalThis.__keyboard.notify_keyval(t, key, Clutter.KeyState.PRESSED);
+            globalThis.__keyboard.notify_keyval(t + 2000, key, Clutter.KeyState.RELEASED);
+            t += 6000;
+        }
+        return 'typed';
+    })()" >/dev/null
+    sleep 0.6
+}
 # Stops the shell and starts it again on the same settings, as a GNOME Shell restart does.
 shell_restart() {
     kill "$HL_SHELL_PID" 2>/dev/null

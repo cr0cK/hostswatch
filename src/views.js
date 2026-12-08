@@ -64,9 +64,22 @@ export function processRows(sample) {
     }));
 }
 
-/** What follows a row's name, dim, with its separator: `this device` on this device's row. */
+/**
+ * What follows a row's name, dim, with its separator: `this device` on this device's row, `ssh` on
+ * an SSH device's.
+ */
 export function rowTag(device) {
-    return device.local ? ' · this device' : '';
+    if (device.local)
+        return ' · this device';
+    return device.ssh ? ' · ssh' : '';
+}
+
+/**
+ * Whether a row's dot is green. An SSH device has no `Online` to read: its dot is green after a
+ * successful sample, and grey before its first one ends and while its last one failed.
+ */
+export function rowOnline(device, state) {
+    return device.ssh ? state.sample !== null && state.error === null : device.online;
 }
 
 /**

@@ -44,6 +44,25 @@ sleep 0.5
 menu_shot "$OUT/menu.png"
 menu_close
 
+# The menu with SSH devices, from a directory that holds `ssh` only: no tailnet, no status line.
+SSH_ONLY=$WORK/ssh-only
+mkdir -p "$SSH_ONLY"
+ln -s "$HL_ROOT/scripts/fake-collect" "$SSH_ONLY/ssh"
+shell_eval "GLib.setenv('HOSTSWATCH_COMMAND_PATH', '$SSH_ONLY', true); 'ok'" >/dev/null
+fake_values forge '{"memUsedPct": 63, "psiSome": 1.2, "psiFull": 0.2}'
+fake_set lab.example.org.fail "255 Host key verification failed."
+gsettings set "$HL_SCHEMA" ssh-devices "['forge', 'lab.example.org']"
+shell_eval "Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
+shell_eval "Main.extensionManager.enableExtension('$HL_UUID')" >/dev/null
+wait_for "Main.extensionManager.lookup('$HL_UUID')?.state === 1" 20
+menu_open
+wait_for "$HL_EXT._sampler.state('ssh:forge').rates?.cpu != null && $HL_EXT._sampler.state('ssh:lab.example.org').error !== null" 30
+shell_eval "$HL_EXT._expanded = 'ssh:forge'; $HL_EXT._render(); 'ok'" >/dev/null
+sleep 0.5
+pointer_park
+menu_shot "$OUT/menu-ssh.png"
+menu_close
+
 # The preferences window, at the default interval.
 gsettings reset "$HL_SCHEMA" refresh-interval
 PREFS="global.display.list_all_windows().find(w => w.get_wm_class() === 'org.gnome.Shell.Extensions')"
@@ -55,6 +74,14 @@ sleep 2
 gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Screenshot \
     --method org.gnome.Shell.Screenshot.ScreenshotWindow true false false "$WORKSHOTS/preferences-full.png" >/dev/null
 magick "$WORKSHOTS/preferences-full.png" -gravity north -crop 760x1060+0+0 +repage "$OUT/preferences.png"
+# The SSH devices group, after a name it did not accept: the entry of a group with two devices.
+pointer_click_at 500 982
+type_text "user@forge"
+key_press Return
+sleep 1
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Screenshot \
+    --method org.gnome.Shell.Screenshot.ScreenshotWindow true false false "$WORKSHOTS/preferences-ssh-full.png" >/dev/null
+magick "$WORKSHOTS/preferences-ssh-full.png" -crop 600x330+340+730 +repage "$OUT/preferences-ssh.png"
 # Closing the window ends the preferences process, which would otherwise outlive the session.
 shell_eval "$PREFS.delete(global.get_current_time()); 'ok'" >/dev/null
 sleep 1
