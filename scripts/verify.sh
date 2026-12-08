@@ -1613,7 +1613,7 @@ shell_eval "(e => { e.verifyStarts = []; const open = e._collectRemote.bind(e); 
 starts() {
     shell_eval "$HL_EXT.verifyStarts.filter(n => n === '$1').length"
 }
-wait_for "$HL_EXT._sampler._running === 4" 20
+wait_for "$HL_EXT._sampler._running === 4 && $HL_EXT._sampler._queue.has('nDEV1') && $HL_EXT._sampler.state('nDEV3').sampling" 20
 check "the four slots are busy and agent-01 has not started" test "$(starts agent-01)" = 0
 fake_status "del d['Peer']['k3']; d['Peer']['k1']['HostName'] = 'agent-02'; d['Peer']['k1']['DNSName'] = 'agent-02.tail1234.ts.net.'"
 shell_eval "$HL_EXT._readStatus(); 'ok'" >/dev/null
@@ -1623,6 +1623,8 @@ check "the renamed device started once, under its new name" test "$(starts agent
 check "and never under the old one" test "$(starts agent-01)" = 0
 check "its pin follows the new name" test "$(pins_ids)" = "[('ssh:rnr1', 'rnr1'), ('nDEV3', 'build-box'), ('nDEV2', 'nas'), ('nDEV1', 'agent-02')]"
 check "it has a sample" test "$(shell_eval "$STATE('nDEV1').sample !== null")" = true
+# Back to the extension's own method, so later scenarios neither count nor keep the list.
+shell_eval "(e => { delete e._collectRemote; delete e.verifyStarts; return 'ok'; })($HL_EXT)" >/dev/null
 
 # --- Preferences: the SSH devices group (SSH-P2) ------------------------------------------------
 ssh_setting() {
