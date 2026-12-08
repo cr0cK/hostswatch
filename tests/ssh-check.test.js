@@ -50,6 +50,7 @@ test('free -b is read as MemTotal - MemAvailable', () => {
     assert.equal(freeUsedPercent('Mem: 0 0 0 0 0 0'), null);
     assert.equal(freeUsedPercent('Mem: 100 0 0 0 0 58bad'), null, 'a column that is not a number');
     assert.equal(freeUsedPercent('Mem: 100 0 0 0 0'), null, 'no available column');
+    assert.equal(freeUsedPercent('Mem: 100 0 0 0 0\n58'), null, 'a number on the next line is no column');
 });
 
 test('the check passes when Hostswatch and free -b agree', () => {
@@ -75,8 +76,8 @@ test('the check fails when the readings differ by more than one point', () => {
     assert.match(run.stderr, /FAIL: the readings differ by 3\.0 points/);
     const close = check('forge', {'forge.json': '{"memUsedPct": 42, "freeUsedPct": 42.9}'});
     assert.equal(close.status, 0, 'within one point passes');
-    const exact = check('forge', {'forge.json': '{"memUsedPct": 7, "freeUsedPct": 6}'});
-    assert.equal(exact.status, 0, 'a gap of exactly one point passes');
+    const above = check('forge', {'forge.json': '{"memUsedPct": 42.01, "freeUsedPct": 41}'});
+    assert.equal(above.status, 1, 'a gap of a hundredth above one point fails');
 });
 
 test('a mount whose name ends like the marker does not cut the sample', () => {

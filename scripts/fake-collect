@@ -98,9 +98,10 @@ def main():
 
 def free_text(v):
     """The output of `free -b` for the values: the memory used it reads is freeUsedPct."""
-    total = int(v['memTotalGiB'] * GIB)
+    # Whole kibibytes, as /proc/meminfo counts them, which free reads and multiplies back.
+    total = int(v['memTotalGiB'] * GIB) // 1024 * 1024
     pct = v.get('freeUsedPct', v['memUsedPct'])
-    available = int(total * (1 - pct / 100))
+    available = int(total * (1 - pct / 100)) // 1024 * 1024
     swap = int(v['swapTotalGiB'] * GIB)
     return '\n'.join([
         '               total        used        free      shared  buff/cache   available',

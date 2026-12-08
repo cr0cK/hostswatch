@@ -28,7 +28,7 @@ function fail(text) {
 /** Memory used in percent from the `Mem:` line of `free -b`, or null. */
 export function freeUsedPercent(text) {
     // The six columns of `free -b`, each a whole number: a reading that is not is no reading.
-    const match = /^Mem:\s+(\d+)\s+\d+\s+\d+\s+\d+\s+\d+\s+(\d+)\s*$/m.exec(text);
+    const match = /^Mem:[ \t]+(\d+)(?:[ \t]+\d+){4}[ \t]+(\d+)[ \t]*$/m.exec(text);
     if (!match)
         return null;
     const total = Number(match[1]);
@@ -70,13 +70,14 @@ function main(name) {
     const gap = Math.abs(memory.percent - reference);
     console.log(`Hostswatch reads ${memory.percent.toFixed(1)}% of memory used on ${name}.`);
     console.log(`free -b reads ${reference.toFixed(1)}% (MemTotal - MemAvailable).`);
-    // Rounded, so that an exact one-point gap is not read as a little more by floating point.
-    if (Math.round(gap * 1000) > MAX_GAP_POINTS * 1000)
+    // A millionth of a point of tolerance, so that floating point does not read a one-point gap as a
+    // little more.
+    if (gap > MAX_GAP_POINTS + 1e-6)
         fail(`FAIL: the readings differ by ${gap.toFixed(1)} points (at most ${MAX_GAP_POINTS}).`);
     console.log(`PASS: the readings differ by ${gap.toFixed(1)} points.`);
 }
 
 // Runs when started as a script, not when a test imports it; the path is compared as a path, so a
 // checkout whose path holds a space or a symlink is still run.
-if (realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))
     main(process.argv[2]);

@@ -1349,6 +1349,9 @@ shell_eval "$HL_EXT._readStatus(); 'ok'" >/dev/null
 wait_for "$HL_EXT._status.missing === true" 20
 check "the tailnet devices are forgotten, the SSH device stays listed" \
     test "$(shell_eval "$HL_EXT._devices().map(d => d.name).join(',')")" = "atlas,forge"
+before=$(fake_samples forge)
+sleep 5
+check "the SSH device is still sampled" test "$(fake_samples forge)" -gt "$before"
 check "the tailnet devices lose their values and their stream" \
     test "$(shell_eval "$STATE('nDEV2').sample")" = null
 check "no ssh child of the tailnet device is left" bash -c "
