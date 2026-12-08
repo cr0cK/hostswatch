@@ -46,7 +46,8 @@ function main(name) {
     }
     // One session, no connection sharing: the check never touches a connection of Hostswatch.
     // The remote command is quoted as a whole like the stream's: the scripts hold no single quote.
-    const remote = `exec sh -c 'echo ${FREE_START}\nLC_ALL=C free -b\necho ${FREE_END}\n${COLLECT_SCRIPT}'`;
+    // The first echo ends a line the remote shell may have left open, so the marker starts its own.
+    const remote = `exec sh -c 'echo\necho ${FREE_START}\nLC_ALL=C free -b\necho ${FREE_END}\n${COLLECT_SCRIPT}'`;
     const argv = [...SSH_OPTIONS, '-o', 'ControlMaster=no', '-o', 'ControlPath=none', name, remote];
     const run = spawnSync('ssh', argv, {
         encoding: 'utf8', timeout: TIME_LIMIT_MS, maxBuffer: MAX_OUTPUT_BYTES, stdio: ['ignore', 'pipe', 'pipe'],

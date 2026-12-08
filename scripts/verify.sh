@@ -1509,7 +1509,10 @@ check "the tag and the value are visible inside the list, which is what clips th
     // The allocation, not the transformed size, which reads the natural width of a clipped label.
     const left = a => a.get_transformed_position()[0];
     const right = a => left(a) + a.get_allocation_box().get_width();
-    const inside = a => a.mapped && left(a) >= left(view) && right(a) <= right(view) + 0.5;
+    const top = a => a.get_transformed_position()[1];
+    const bottom = a => top(a) + a.get_allocation_box().get_height();
+    const inside = a => a.mapped && left(a) >= left(view) && right(a) <= right(view) + 0.5 &&
+        top(a) >= top(view) - 0.5 && bottom(a) <= bottom(view) + 0.5;
     return [row.tagLabel.text, row.valueLabel.text, inside(row.tagLabel), inside(row.valueLabel),
         right(row) <= right(view) + 0.5].join('|');
 })()")" = " · ssh|13.4 / 32.0 GiB|true|true|true"

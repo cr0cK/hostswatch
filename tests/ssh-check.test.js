@@ -68,7 +68,7 @@ test('the check passes when Hostswatch and free -b agree', () => {
         ['-o', 'ControlMaster=no', '-o', 'ControlPath=none']);
     assert.equal(args[SSH_OPTIONS.length + 4], 'forge');
     // Both readings in that one session: free -b, then the collection script, run once.
-    assert.equal(args.at(-1), `exec sh -c 'echo @@free-start\nLC_ALL=C free -b\necho @@free-end\n${COLLECT_SCRIPT}'`);
+    assert.equal(args.at(-1), `exec sh -c 'echo\necho @@free-start\nLC_ALL=C free -b\necho @@free-end\n${COLLECT_SCRIPT}'`);
 });
 
 test('the check fails when the readings differ by more than one point', () => {
@@ -105,6 +105,22 @@ exec "${join(bin, 'ssh')}" x "$previous" true
     });
     assert.equal(run.status, 1, run.stdout);
     assert.match(run.stderr, /no usable `free -b` reading/);
+});
+
+test('a banner without a newline does not hide the marker', () => {
+    const wrapped = join(work, 'wrapped-open');
+    mkdirSync(wrapped);
+    writeFileSync(join(wrapped, 'ssh'), `#!/bin/sh
+printf 'Welcome'
+exec "${join(bin, 'ssh')}" "$@"
+`, {mode: 0o755});
+    for (const file of ['forge.json', 'forge.fail', 'forge.bad', 'forge.badsample'])
+        rmSync(join(fake, file), {force: true});
+    const run = spawnSync(join(SCRIPTS, 'ssh-check.sh'), ['forge'], {
+        encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'],
+        env: {...process.env, PATH: `${wrapped}:${bin}:${process.env.PATH}`, HOSTSWATCH_FAKE_DIR: fake},
+    });
+    assert.equal(run.status, 0, run.stderr);
 });
 
 test('the check fails when ssh fails, and prints nothing of what ssh resolved', () => {
