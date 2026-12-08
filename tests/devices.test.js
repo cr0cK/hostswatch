@@ -119,7 +119,7 @@ test('SSH names: letters, digits, - and ., case kept, never an option', () => {
     for (const name of ['forge', 'forge-remote', 'nas.home.example.org', '100.64.0.20', 'Lab', 'lab', 'a', '0x', 'a.b-c'])
         assert.ok(isSshName(name), name);
     for (const name of ['', '-oProxyCommand=x', '-forge', '.forge', 'user@host', 'host:22', 'my host', 'a b', 'for\nge',
-        "it's", 'fo$ge', 'forge;ls', '[::1]', 'forgé', ' forge', 'forge '])
+        "it's", 'forge$x', 'forge;ls', '[::1]', 'forgé', ' forge', 'forge '])
         assert.ok(!isSshName(name), JSON.stringify(name));
     assert.ok(!isSshName(undefined) && !isSshName(null) && !isSshName(42));
     assert.ok(isSshName('a'.repeat(253)));
