@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.0](https://github.com/cr0cK/hostswatch/compare/v0.1.1...v0.2.0) (2026-12-08)
+
+
+### Added
+
+* pin from a device's details, with an action line and a "this device" tag ([#34](https://github.com/cr0cK/hostswatch/issues/34)) ([132aa5b](https://github.com/cr0cK/hostswatch/commit/132aa5bbdfb9e426a181b47d2063306259c50265))
+* watch devices declared by their ssh name, outside Tailscale ([#40](https://github.com/cr0cK/hostswatch/issues/40)) ([26a24ca](https://github.com/cr0cK/hostswatch/commit/26a24caef251a63c31ac0952a8a54b6af1acf61d))
+
+
+### Fixed
+
+* keep a focused action in view when the content above it changes height ([#51](https://github.com/cr0cK/hostswatch/issues/51)) ([29ef7f2](https://github.com/cr0cK/hostswatch/commit/29ef7f246f2e2779e200c9007388d1ae9401d2d3))
+* scroll the device list to a row reached with Up or Down ([#45](https://github.com/cr0cK/hostswatch/issues/45)) ([0eb043a](https://github.com/cr0cK/hostswatch/commit/0eb043a36de8c498cf89ae0751e095a4841d2ea8))
+* start a queued renamed device once when a departed one frees its slot ([#53](https://github.com/cr0cK/hostswatch/issues/53)) ([a05b444](https://github.com/cr0cK/hostswatch/commit/a05b4443e7d228c168355c8ef9813609941b3d3e))
+* start the SSH stream with an empty line so a login banner cannot hide the first sample ([#43](https://github.com/cr0cK/hostswatch/issues/43)) ([42f3335](https://github.com/cr0cK/hostswatch/commit/42f33354a0714ab5c9a4eaa39eea8e6a991c4acd))
+
 ## [0.1.1](https://github.com/cr0cK/hostswatch/compare/v0.1.0...v0.1.1) (2026-12-07)
 
 
