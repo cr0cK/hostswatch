@@ -1606,6 +1606,42 @@ gsettings set "$HL_SCHEMA" pinned-devices "[('ssh:$LONG', '$LONG')]"
 sleep 0.5
 check "its chip ellipsizes to 12 characters" test "$(shell_eval "$HL_EXT._chips.get('ssh:$LONG').name.text.length")" = 12
 
+begin "SSH devices: the Tailscale status row appearing keeps a focused action of the shrunk list in view" 2
+use_commands "$SSH_ONLY"
+ssh_declare "['forge', 'lab.example.org', 'rack1.example.org', 'rack2.example.org']"
+for name in forge lab.example.org rack1.example.org rack2.example.org; do
+    fake_values "$name" '{"memUsedPct": 42}'
+done
+ext_reload
+menu_open
+wait_for "$STATE('ssh:forge').sample !== null" 20
+# A menu capped in height, as on a short screen: the status row then takes its height from the list.
+shell_eval "$HL_EXT._indicator.menu.actor.style = 'max-height: 225px;'; $HL_EXT._scroll.style = 'max-height: 150px;'; 'ok'" >/dev/null
+sleep 1
+expand ssh:forge
+focus_first
+down_to "$ENTRY('ssh:forge').row"
+key_press Down
+key_press Right
+key_press Right
+check "the pin action has the focus, at the bottom of the list" focus_is "$ENTRY('ssh:forge').pin"
+check "the status row is hidden" test "$(shell_eval "$HL_EXT._statusItem.visible")" = false
+# Tailscale is found now, and fails: the status row shows, the list keeps its devices.
+fake_set tailscale.fail "1 failed to connect to local tailscaled"
+shell_eval "$HL_EXT._tailscale = '$WORK/bin/tailscale'; $HL_EXT._readStatus(); 'ok'" >/dev/null
+wait_for "$HL_EXT._statusItem.visible" 10
+sleep 1
+check "the list lost height to the status row" test "$(shell_eval "$HL_EXT._scroll.get_transformed_size()[1] < 150")" = true
+check "the focus stayed on the pin action" focus_is "$ENTRY('ssh:forge').pin"
+check "the focused action is inside the shrunk list" test "$(shell_eval "(() => {
+    const [, vt] = $HL_EXT._scroll.get_transformed_position();
+    const [, vh] = $HL_EXT._scroll.get_transformed_size();
+    const [, t] = $ENTRY('ssh:forge').pin.get_transformed_position();
+    const [, h] = $ENTRY('ssh:forge').pin.get_transformed_size();
+    return t >= vt - 1 && t + h <= vt + vh + 1;
+})()")" = true
+menu_close
+
 begin "SSH devices: a refresh that drops a running device and renames a queued pinned one starts the renamed one once" 60
 ssh_declare "['rnr1']"
 gsettings set "$HL_SCHEMA" pinned-devices "[('ssh:rnr1', 'rnr1'), ('nDEV3', 'build-box'), ('nDEV2', 'nas'), ('nDEV1', 'agent-01')]"
