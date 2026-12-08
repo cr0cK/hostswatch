@@ -5,6 +5,7 @@ version: v0.2
 created: 2026-12-07
 builds-on: MON
 tracking: "#31"
+amended: [v0.2]
 ---
 
 # Hostswatch — SSH specification
@@ -59,7 +60,10 @@ button of the action line.
 - The top bar ellipsizes an SSH name past 12 characters (MON, Device names). The menu row shows
   it in full when it fits and ellipsizes its end when it does not: the name alone shrinks, and the
   tag, the error text, and the values keep their natural width, so ` · ssh` stays visible after the
-  ellipsis. A long name never makes the menu wider than 480 px: past that width, it ellipsizes. The preferences show it in full, wrapped.
+  ellipsis. A long name never makes the menu wider than 480 px: past that width, it ellipsizes. The
+  preferences show it in full, wrapped. While an SSH device is declared, the 480 px cap holds for
+  every row: the name of this device or of a tailnet device that does not fit ellipsizes its end
+  the same way.
 
 ## The device list
 
