@@ -389,7 +389,7 @@ export default class HostswatchExtension extends Extension {
             GLib.Source.remove(this._renderId);
         this._renderId = 0;
         if (this._scrollId)
-            GLib.Source.remove(this._scrollId);
+            global.stage.disconnect(this._scrollId);
         this._scrollId = 0;
         // Destroying the sampler turns every reply still in flight into a no-op, and the runner
         // kills the processes themselves.
@@ -767,12 +767,10 @@ export default class HostswatchExtension extends Extension {
         button.caption = new St.Label({y_align: Clutter.ActorAlign.CENTER});
         box.add_child(button.caption);
         button.set_child(box);
+        // St.ScrollView does not follow the focus: a key that lands on an action shows it.
+        button.connect('key-focus-in', () => this._queueScrollToFocus());
         button.connect('key-press-event', (_actor, event) => {
             const symbol = event.get_key_symbol();
-            if (symbol === Clutter.KEY_space) {
-                button.emit('clicked', 0);
-                return Clutter.EVENT_STOP;
-            }
             if (symbol === Clutter.KEY_Down) {
                 this._indicator.menu.actor.navigate_focus(item, St.DirectionType.TAB_FORWARD, false);
                 return Clutter.EVENT_STOP;
@@ -911,6 +909,7 @@ export default class HostswatchExtension extends Extension {
             this._expanded = null;
         // Moving an item re-adds its actor, which drops the key focus it held: give it back.
         const focused = global.stage.get_key_focus();
+        const owner = [...this._entries.values()].find(e => [e.row, e.open, e.pin].includes(focused));
         devices.forEach((device, index) => {
             const entry = this._entry(device);
             const {row, details, actions} = entry;
@@ -922,9 +921,13 @@ export default class HostswatchExtension extends Extension {
             this._renderDetails(details, device);
             this._renderActions(entry, device, details.item.visible);
         });
-        if (focused && focused !== global.stage.get_key_focus()
-            && focused.visible && focused.reactive && this._indicator.menu.isOpen)
-            focused.grab_key_focus();
+        // An action that went away or became insensitive hands the focus to its row.
+        if (owner && this._indicator.menu.isOpen) {
+            const usable = focused.mapped && focused.reactive && focused.can_focus;
+            const target = usable ? focused : owner.row;
+            if (target !== global.stage.get_key_focus())
+                target.grab_key_focus();
+        }
         if (this._scrollToFocus) {
             this._scrollToFocus = false;
             this._queueScrollToFocus();
@@ -937,14 +940,16 @@ export default class HostswatchExtension extends Extension {
      */
     _queueScrollToFocus() {
         if (this._scrollId)
-            GLib.Source.remove(this._scrollId);
-        this._scrollId = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+            return;
+        // After the next update, so the layout of the move is done when the positions are read.
+        this._scrollId = global.stage.connect('after-update', () => {
+            global.stage.disconnect(this._scrollId);
             this._scrollId = 0;
             const focused = global.stage.get_key_focus();
             if (focused && this._list?.actor.contains(focused))
                 this._scrollTo(focused);
-            return GLib.SOURCE_REMOVE;
         });
+        this._list.actor.queue_relayout();
     }
 
     /** Scrolls the list so that an actor of it shows whole, as the Shell does for its own menus. */

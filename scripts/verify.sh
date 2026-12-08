@@ -485,7 +485,7 @@ pointer_click "$PIN"
 sleep 0.5
 check "clicking the pin action stores the device" test "$(pins_ids)" = "[('nDEV2', 'nas')]"
 check "the menu stays open, and the row is still expanded" \
-    test "$(shell_eval "$HL_EXT._indicator.menu.isOpen && $HL_EXT._expanded === 'nDEV2' && $DETAILS.item.visible === false")" = true
+    test "$(shell_eval "$HL_EXT._indicator.menu.isOpen && $HL_EXT._expanded === 'nDEV2' && $ENTRY('nDEV2').details.item.visible")" = true
 check "its text switched to Unpin from top bar" test "$(shell_eval "$PIN.caption.text")" = "Unpin from top bar"
 check "its accessible name is its text" test "$(shell_eval "$PIN.accessible_name")" = "Unpin from top bar"
 check "a chip shows for it" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = true
@@ -526,6 +526,11 @@ check "the menu is open and the row expanded" \
 check "its text switched to Unpin from top bar" test "$(shell_eval "$ENTRY('nDEV2').pin.caption.text")" = "Unpin from top bar"
 check "the device moved up the list: nas is now right after this device" \
     test "$(shell_eval "$HL_EXT._devices().map(d => d.name).slice(0, 2).join(',')")" = "atlas,nas"
+check "and its row, details, and action line moved with it" test "$(shell_eval "(() => {
+    const children = $HL_EXT._list.box.get_children();
+    const index = id => children.indexOf($ENTRY(id).row);
+    return [index('nDEV2'), children.indexOf($ENTRY('nDEV2').actions) - index('nDEV2'), index('nDEV1') - index('nDEV2')].join('|');
+})()")" = "3|2|3"
 check "a chip shows for it" test "$(shell_eval "$HL_EXT._chips.has('nDEV2')")" = true
 check "the focused action is inside the scrolled list" test "$(shell_eval "(() => {
     const [, vt] = $HL_EXT._scroll.get_transformed_position();
@@ -555,6 +560,41 @@ gsettings reset "$HL_SCHEMA" pinned-devices
 sleep 0.5
 menu_close
 
+begin "Pinning: an action that becomes insensitive, or goes away, hands the focus to its row" 2
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nX1', 'gone-1'), ('nX2', 'gone-2'), ('nX3', 'gone-3')]"
+ext_reload
+menu_open
+wait_for "$STATE('nDEV3').sample !== null" 20
+expand nDEV3
+focus_first
+down_to "$ENTRY('nDEV3').row"
+key_press Down
+key_press Right
+check "the pin action of build-box has the focus" focus_is "$ENTRY('nDEV3').pin"
+gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV1', 'agent-01'), ('nX1', 'gone-1'), ('nX2', 'gone-2'), ('nX3', 'gone-3'), ('nDEV2', 'nas')]"
+sleep 0.5
+check "pinned elsewhere until the top bar is full, it reads Top bar full and the focus is back on the row" \
+    test "$(shell_eval "[$ENTRY('nDEV3').pin.caption.text, global.stage.get_key_focus() === $ENTRY('nDEV3').row].join('|')")" = "Top bar full (5 pinned)|true"
+gsettings reset "$HL_SCHEMA" pinned-devices
+sleep 0.5
+
+begin "Pinning: a device that goes offline while its action has the focus hands the focus to its row" 2
+ext_reload
+menu_open
+wait_for "$STATE('nDEV2').sample !== null" 20
+expand nDEV2
+focus_first
+down_to "$ENTRY('nDEV2').row"
+key_press Down
+check "Open htop of nas has the focus" focus_is "$ENTRY('nDEV2').open"
+fake_status "d['Peer']['k2']['Online'] = False"
+shell_eval "$HL_EXT._readStatus(); 'ok'" >/dev/null
+wait_for "!$HL_EXT._devices().find(d => d.id === 'nDEV2').online" 10
+sleep 0.5
+check "its action line is gone and the focus is on its row" \
+    test "$(shell_eval "[$ENTRY('nDEV2').actions.visible, global.stage.get_key_focus() === $ENTRY('nDEV2').row].join('|')")" = "false|true"
+menu_close
+
 begin "Pinning: P on a focused offline row pins it, and its row has no action line" 2
 gsettings reset "$HL_SCHEMA" pinned-devices
 ext_reload
@@ -568,6 +608,7 @@ check "P pins it" test "$(pins_ids)" = "[('nDEV5', 'old-laptop')]"
 key_press p
 check "P again unpins it" test "$(pins_ids)" = "@a(ss) []"
 expand nDEV5
+check "an offline device has no action line" test "$(shell_eval "$ENTRY('nDEV5').actions.visible")" = false
 pointer_click "$ENTRY('nDEV5').row"
 sleep 0.3
 check "clicking an offline device's row changes nothing, even when it is the expanded one" \
@@ -689,8 +730,9 @@ check "with the top bar full, a sixth device's pin action reads Top bar full (5 
     })()")" = "Top bar full (5 pinned)|false|false"
 focus_first
 down_to "$ENTRY('nDEV3').row"
+stored=$(pins_ids)
 key_press p
-check "P does nothing on its row" test "$(shell_eval "$HL_EXT._pins().length")" = 5
+check "P does nothing on its row" test "$(pins_ids)" = "$stored"
 key_press Down
 check "Down from its row lands on Open htop" focus_is "$ENTRY('nDEV3').open"
 key_press Right
