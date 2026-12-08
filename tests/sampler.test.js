@@ -345,7 +345,7 @@ test('a device that left and is forgotten loses its values and is released once'
 test('devices forgotten with a target change are sampled again in the list order', () => {
     const h = harness();
     h.sampler.setTargets(['a', 'b', 'c', 'd']);
-    h.sampler.setTargets(['a', 'b', 'c', 'd', 'e', 'f'], ['c']);
-    // c is killed and takes its place in the list, ahead of the new e and f.
-    assert.deepEqual(h.calls, ['a', 'b', 'c', 'd', 'c']);
+    h.sampler.setTargets(['a', 'b', 'e', 'c', 'd'], ['c']);
+    // c is killed and takes its place in the list, behind the new e that precedes it.
+    assert.deepEqual(h.calls, ['a', 'b', 'c', 'd', 'e']);
 });
