@@ -361,7 +361,11 @@ pointer_park
 gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Screenshot \
     --method org.gnome.Shell.Screenshot.ScreenshotWindow true false false "$SHOTS/prefs.png" >/dev/null
 gsettings set "$HL_SCHEMA" memory-warning 95
-sleep 1
+# The window reacts after the write: wait for the raised critical (the check reports a miss).
+for _ in $(seq 50); do
+    [[ $(gsettings get "$HL_SCHEMA" memory-critical) == 96 ]] && break
+    sleep 0.2
+done
 check "a warning at or above the critical raises the critical" test "$(gsettings get "$HL_SCHEMA" memory-critical)" = 96
 shell_eval "$PREFS.delete(global.get_current_time()); 'ok'" >/dev/null
 sleep 1
