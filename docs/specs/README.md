@@ -28,3 +28,5 @@ delivery is recorded as stamps in its tracking issue.
   the preferences window. Tracking: #3.
 - `MON2` (2026-12-06): from watching to acting: the top processes by memory in each device's
   details, and a button that opens `htop` on the device in a terminal, sorted by memory. Tracking: #10.
+- `SSH` (2026-12-07): devices declared by their `ssh` name, outside Tailscale or beyond its
+  reach, sampled like tailnet devices through the user's `~/.ssh/config`. Tracking: #31.
