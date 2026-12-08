@@ -26,7 +26,9 @@ import {Sampler} from './sampler.js';
 import {Streams} from './stream.js';
 import {chooseTerminal, failedToOpen, openItemView, programArgv} from './terminal.js';
 import {terminalEnvironment} from './terminal-env.js';
-import {chipView, processRows, sameView, STALE_OPACITY} from './views.js';
+import {
+    chipView, pinActionView, processRows, rowTag, sameView, scrollDelta, STALE_OPACITY,
+} from './views.js';
 
 // Pixels kept free between the chips and the clock, and between two chips.
 const CHIP_MARGIN = 12;
@@ -340,6 +342,8 @@ export default class HostswatchExtension extends Extension {
         this._expanded = null;
         this._menuOpen = false;
         this._renderId = 0;
+        this._scrollId = 0;
+        this._scrollToFocus = false;
         this._sampler = new Sampler({
             collect: id => this._collect(id),
             setTimer: (milliseconds, callback) => this._setTimer(milliseconds, callback),
@@ -384,6 +388,9 @@ export default class HostswatchExtension extends Extension {
         if (this._renderId)
             GLib.Source.remove(this._renderId);
         this._renderId = 0;
+        if (this._scrollId)
+            GLib.Source.remove(this._scrollId);
+        this._scrollId = 0;
         // Destroying the sampler turns every reply still in flight into a no-op, and the runner
         // kills the processes themselves.
         this._sampler?.destroy();
@@ -688,33 +695,32 @@ export default class HostswatchExtension extends Extension {
         const row = new KeepOpenMenuItem({style_class: 'hostswatch-row'});
         row.dot = new St.Widget({style_class: 'hostswatch-dot', y_align: Clutter.ActorAlign.CENTER});
         row.nameLabel = new St.Label({style_class: 'hostswatch-name', y_align: Clutter.ActorAlign.CENTER});
-        row.thisLabel = new St.Label({
-            text: 'this device', opacity: DIM_OPACITY, style_class: 'hostswatch-this',
-            y_align: Clutter.ActorAlign.CENTER,
+        row.tagLabel = new St.Label({
+            opacity: DIM_OPACITY, style_class: 'hostswatch-tag', y_align: Clutter.ActorAlign.CENTER,
         });
-        // Pinned: always shown. Not pinned: shown dimmed while the row is hovered or focused, and
-        // not at all once the top bar is full. A click toggles the pin and leaves the row as it is.
         // The Shell's focus moves from row to row and never into one, so the keyboard pins with P
-        // on the focused row.
-        row.pinButton = new St.Button({
-            style_class: 'hostswatch-pin-button', can_focus: false, y_align: Clutter.ActorAlign.CENTER,
-            child: new St.Icon({icon_name: 'view-pin-symbolic', style_class: 'popup-menu-icon hostswatch-pin-icon'}),
-        });
-        row.pinButton.connect('clicked', () => this._togglePin(device.id));
+        // on the focused row; the pointer and the keyboard pin from the action line.
         row.connect('key-press-event', (_actor, event) => {
-            if (![Clutter.KEY_p, Clutter.KEY_P].includes(event.get_key_symbol()) || !row.pinButton.reactive)
+            const symbol = event.get_key_symbol();
+            if (symbol === Clutter.KEY_Down) {
+                // Past the details, to the first sensitive action of the expanded device.
+                const entry = this._entries.get(device.id);
+                const action = entry.actions.visible
+                    && [entry.open, entry.pin].find(button => button.visible && button.can_focus);
+                if (!action)
+                    return Clutter.EVENT_PROPAGATE;
+                action.grab_key_focus();
+                return Clutter.EVENT_STOP;
+            }
+            if (![Clutter.KEY_p, Clutter.KEY_P].includes(symbol) || !this._canPin(row.device))
                 return Clutter.EVENT_PROPAGATE;
             this._togglePin(device.id);
             return Clutter.EVENT_STOP;
         });
-        for (const signal of ['notify::hover', 'key-focus-in', 'key-focus-out'])
-            row.connect(signal, () => this._renderPinButton(row));
         row.spacer = new St.Widget({x_expand: true});
         row.gauge = new Gauge('hostswatch-mini-gauge', false);
         row.valueLabel = new St.Label({style_class: 'hostswatch-row-value', y_align: Clutter.ActorAlign.CENTER});
-        const children = [
-            row.dot, row.nameLabel, row.thisLabel, row.pinButton, row.spacer, row.gauge.actor, row.valueLabel,
-        ];
+        const children = [row.dot, row.nameLabel, row.tagLabel, row.spacer, row.gauge.actor, row.valueLabel];
         for (const child of children)
             row.add_child(child);
         row.onActivate(() => {
@@ -725,19 +731,59 @@ export default class HostswatchExtension extends Extension {
             this._render();
         });
         const details = new Details();
-        // Under the details, indented like them. Like the rows, it never emits `activate`: the
-        // list's section is not linked to the menu, so the handler closes the menu itself.
-        const open = new KeepOpenMenuItem({style_class: 'hostswatch-open'});
-        open.label = new St.Label({y_align: Clutter.ActorAlign.CENTER});
-        open.add_child(open.label);
-        open.label_actor = open.label;
-        open.onActivate(() => this._openHtop(open.device));
+        // Under the details, indented like them: Open htop, then the pin action. The item is not
+        // focusable, so the focus goes to its buttons. A button never emits the item's `activate`,
+        // so the menu stays open; Open htop closes it itself, the list's section not being linked
+        // to the menu.
+        const actions = new PopupMenu.PopupBaseMenuItem({
+            activate: false, hover: false, can_focus: false, style_class: 'hostswatch-actions',
+        });
+        const box = new St.BoxLayout({x_expand: true});
+        actions.add_child(box);
+        const open = this._actionButton(actions);
+        open.connect('clicked', () => this._openHtop(open.device));
+        const pin = this._actionButton(actions, 'view-pin-symbolic');
+        pin.connect('clicked', () => this._togglePin(pin.device?.id));
+        box.add_child(open);
+        box.add_child(pin);
         this._list.addMenuItem(row);
         this._list.addMenuItem(details.item);
-        this._list.addMenuItem(open);
-        entry = {row, details, open};
+        this._list.addMenuItem(actions);
+        entry = {row, details, actions, open, pin};
         this._entries.set(device.id, entry);
         return entry;
+    }
+
+    /**
+     * A button of the action line. Left and Right move between the sensitive ones and stop at the
+     * ends, and the event goes no further, so no other top bar menu opens. Down leaves the line
+     * for the next row.
+     */
+    _actionButton(item, iconName = null) {
+        const button = new St.Button({style_class: 'hostswatch-action', can_focus: true, reactive: true});
+        const box = new St.BoxLayout({y_align: Clutter.ActorAlign.CENTER});
+        if (iconName)
+            box.add_child(new St.Icon({icon_name: iconName, style_class: 'popup-menu-icon hostswatch-action-icon'}));
+        button.caption = new St.Label({y_align: Clutter.ActorAlign.CENTER});
+        box.add_child(button.caption);
+        button.set_child(box);
+        button.connect('key-press-event', (_actor, event) => {
+            const symbol = event.get_key_symbol();
+            if (symbol === Clutter.KEY_space) {
+                button.emit('clicked', 0);
+                return Clutter.EVENT_STOP;
+            }
+            if (symbol === Clutter.KEY_Down) {
+                this._indicator.menu.actor.navigate_focus(item, St.DirectionType.TAB_FORWARD, false);
+                return Clutter.EVENT_STOP;
+            }
+            if (symbol !== Clutter.KEY_Left && symbol !== Clutter.KEY_Right)
+                return Clutter.EVENT_PROPAGATE;
+            const direction = symbol === Clutter.KEY_Left ? St.DirectionType.LEFT : St.DirectionType.RIGHT;
+            button.get_parent().navigate_focus(button, direction, false);
+            return Clutter.EVENT_STOP;
+        });
+        return button;
     }
 
     _queueRender() {
@@ -857,41 +903,72 @@ export default class HostswatchExtension extends Extension {
             if (!listed.has(id)) {
                 entry.row.destroy();
                 entry.details.item.destroy();
-                entry.open.destroy();
+                entry.actions.destroy();
                 this._entries.delete(id);
             }
         }
         if (this._expanded && !listed.has(this._expanded))
             this._expanded = null;
+        // Moving an item re-adds its actor, which drops the key focus it held: give it back.
+        const focused = global.stage.get_key_focus();
         devices.forEach((device, index) => {
-            const {row, details, open} = this._entry(device);
-            // Moving an item re-adds its actor, even to the place it has already.
-            [row, details.item, open].forEach((item, offset) => {
+            const entry = this._entry(device);
+            const {row, details, actions} = entry;
+            [row, details.item, actions].forEach((item, offset) => {
                 if (this._list.box.get_child_at_index(index * 3 + offset) !== item)
                     this._list.moveMenuItem(item, index * 3 + offset);
             });
             this._renderRow(row, device);
             this._renderDetails(details, device);
-            this._renderOpen(open, device, details.item.visible);
+            this._renderActions(entry, device, details.item.visible);
+        });
+        if (focused && focused !== global.stage.get_key_focus()
+            && focused.visible && focused.reactive && this._indicator.menu.isOpen)
+            focused.grab_key_focus();
+        if (this._scrollToFocus) {
+            this._scrollToFocus = false;
+            this._queueScrollToFocus();
+        }
+    }
+
+    /**
+     * Scrolls the list to the focused action once the move has been laid out: St.ScrollView does
+     * not follow the focus by itself.
+     */
+    _queueScrollToFocus() {
+        if (this._scrollId)
+            GLib.Source.remove(this._scrollId);
+        this._scrollId = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+            this._scrollId = 0;
+            const focused = global.stage.get_key_focus();
+            if (focused && this._list?.actor.contains(focused))
+                this._scrollTo(focused);
+            return GLib.SOURCE_REMOVE;
         });
     }
 
-    _renderPinButton(row) {
-        const {device, pinButton} = row;
-        pinButton.visible = !device.local;
-        const full = !device.pinned && this._pins().length >= MAX_PINS;
-        const hovered = row.hover || row.has_key_focus();
-        // Reactive only while shown, so a tap on the blank slot of a row still expands it.
-        pinButton.reactive = device.pinned || (hovered && !full);
-        pinButton.opacity = device.pinned ? 255 : pinButton.reactive ? DIM_OPACITY : 0;
-        pinButton.accessible_name = device.pinned ? 'Unpin from top bar' : 'Pin to top bar';
+    /** Scrolls the list so that an actor of it shows whole, as the Shell does for its own menus. */
+    _scrollTo(actor) {
+        const [, viewTop] = this._scroll.get_transformed_position();
+        const [, viewHeight] = this._scroll.get_transformed_size();
+        const [, top] = actor.get_transformed_position();
+        const [, height] = actor.get_transformed_size();
+        const delta = scrollDelta(viewTop, viewHeight, top, height);
+        if (delta !== 0)
+            this._scroll.vadjustment.value += delta;
+    }
+
+    /** Whether a device can be pinned or unpinned now: not this device, and room while it is not pinned. */
+    _canPin(device) {
+        return pinActionView(device, this._pins().length, MAX_PINS)?.sensitive ?? false;
     }
 
     _togglePin(id) {
         const device = this._devices().find(d => d.id === id);
-        if (!device || device.local)
+        if (!device || !this._canPin(device))
             return;
         const pins = this._pins();
+        this._scrollToFocus = true;
         this._setPins(device.pinned ? unpinDevice(pins, id) : pinDevice(pins, id, device.name));
     }
 
@@ -899,9 +976,10 @@ export default class HostswatchExtension extends Extension {
         const {state, memory, level} = this._view(device);
         row.dot.style_class = `hostswatch-dot ${device.online ? 'hostswatch-online' : 'hostswatch-offline'}`;
         row.nameLabel.text = device.name;
-        row.thisLabel.visible = device.local;
+        const tag = rowTag(device);
+        if (row.tagLabel.text !== tag)
+            row.tagLabel.text = tag;
         row.device = device;
-        this._renderPinButton(row);
         setStyleClass(row.valueLabel, 'hostswatch-row-error', device.watchable && state.error !== null);
         row.valueLabel.opacity = device.watchable && (state.error || memory) ? 255 : DIM_OPACITY;
         if (!device.watchable) {
@@ -969,14 +1047,30 @@ export default class HostswatchExtension extends Extension {
         }
     }
 
-    /** Open htop shows exactly when the details do, whatever the last sample did. */
-    _renderOpen(open, device, shown) {
+    /** The action line shows exactly when the details do, whatever the last sample did. */
+    _renderActions({actions, open, pin}, device, shown) {
+        actions.visible = shown;
         open.device = device;
-        open.visible = shown;
-        const view = openItemView(this._terminal);
-        if (open.label.text !== view.label)
-            open.label.text = view.label;
-        open.setSensitive(view.sensitive);
+        const openView = openItemView(this._terminal);
+        this._renderAction(open, openView.label, openView.sensitive);
+        const pinView = pinActionView(device, this._pins().length, MAX_PINS);
+        pin.device = device;
+        pin.visible = pinView !== null;
+        if (pinView)
+            this._renderAction(pin, pinView.label, pinView.sensitive);
+    }
+
+    /** An action's text and sensitivity; an insensitive one is no longer focusable either. */
+    _renderAction(button, text, sensitive) {
+        if (button.caption.text !== text) {
+            button.caption.text = text;
+            button.accessible_name = text;
+        }
+        if (button.reactive !== sensitive) {
+            button.reactive = sensitive;
+            button.can_focus = sensitive;
+            setStyleClass(button, 'hostswatch-action-off', !sensitive);
+        }
     }
 
     /**

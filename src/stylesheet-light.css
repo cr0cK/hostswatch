@@ -67,9 +67,6 @@
 .hostswatch-offline {
   background-color: #9a9996;
 }
-.hostswatch-this {
-  font-size: 0.9em;
-}
 .hostswatch-row-value,
 .hostswatch-size {
   font-feature-settings: "tnum";
@@ -113,8 +110,28 @@
 .hostswatch-details {
   padding-left: 2.2em;
 }
-.hostswatch-open {
+.hostswatch-actions {
   padding-left: 2.2em;
+}
+.hostswatch-action {
+  height: 32px;
+  padding: 0 8px;
+  margin-right: 4px;
+  border-radius: 8px;
+}
+.hostswatch-action:hover,
+.hostswatch-action:focus {
+  background-color: rgba(0, 0, 0, 0.08);
+}
+.hostswatch-action-off {
+  color: rgba(0, 0, 0, 0.6);
+}
+.hostswatch-action-off:hover {
+  background-color: transparent;
+}
+.hostswatch-action-icon {
+  icon-size: 14px;
+  margin-right: 6px;
 }
 .hostswatch-line {
   spacing: 8px;
@@ -134,19 +151,9 @@
   padding-top: 4px;
 }
 
-/* The status line when Tailscale is unavailable, and the pin button of a device row. */
+/* The status line when Tailscale is unavailable. */
 .hostswatch-status {
   font-size: 0.9em;
-}
-.hostswatch-pin-button {
-  padding: 2px 4px;
-  border-radius: 4px;
-}
-.hostswatch-pin-button:hover {
-  background-color: rgba(0, 0, 0, 0.08);
-}
-.hostswatch-pin-icon {
-  icon-size: 12px;
 }
 .hostswatch-more {
   padding: 0 6px;

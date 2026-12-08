@@ -63,3 +63,33 @@ export function processRows(sample) {
         size: `${formatSize(rss)} · ${formatPercent(rss / sample.memory.total * 100)}`,
     }));
 }
+
+/** What follows a row's name, dim, with its separator: `this device` on this device's row. */
+export function rowTag(device) {
+    return device.local ? ' · this device' : '';
+}
+
+/**
+ * The pin action of a device's action line: its text, and whether it can act. None for this
+ * device, which is never pinned. With `max` devices pinned, an unpinned device cannot be.
+ */
+export function pinActionView(device, pinCount, max) {
+    if (device.local)
+        return null;
+    if (device.pinned)
+        return {label: 'Unpin from top bar', sensitive: true};
+    return pinCount >= max
+        ? {label: `Top bar full (${max} pinned)`, sensitive: false}
+        : {label: 'Pin to top bar', sensitive: true};
+}
+
+/**
+ * How far to scroll a view so that an item shows whole: the offset from the view's top to move
+ * by, positive down. An item taller than the view aligns its top.
+ */
+export function scrollDelta(viewTop, viewHeight, top, height) {
+    if (top < viewTop || height > viewHeight)
+        return top - viewTop;
+    const overflow = top + height - (viewTop + viewHeight);
+    return overflow > 0 ? overflow : 0;
+}

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {chipName, chipView, processName, processRows, sameView, STALE_OPACITY} from '../src/views.js';
+import {
+    chipName, chipView, pinActionView, processName, processRows, rowTag, sameView, scrollDelta, STALE_OPACITY,
+} from '../src/views.js';
 
 const DEVICE = {name: 'nas', watchable: true, online: true};
 const state = (fields = {}) => ({error: null, stale: false, ...fields});
@@ -67,4 +69,27 @@ test('a process name past 24 characters is ellipsized, and one of 24 is not', ()
     assert.equal(processName('a'.repeat(24)), 'a'.repeat(24));
     assert.equal(processName('a'.repeat(25)), `${'a'.repeat(23)}…`);
     assert.equal(Array.from(processName('é'.repeat(30))).length, 24);
+});
+
+test('only this device\'s row carries a tag', () => {
+    assert.equal(rowTag({local: true, name: 'atlas'}), ' · this device');
+    assert.equal(rowTag({local: false, name: 'nas'}), '');
+});
+
+test('the pin action reads Pin or Unpin, none for this device', () => {
+    assert.equal(pinActionView({local: true}, 0, 5), null);
+    assert.deepEqual(pinActionView({local: false, pinned: false}, 4, 5), {label: 'Pin to top bar', sensitive: true});
+    assert.deepEqual(pinActionView({local: false, pinned: true}, 5, 5), {label: 'Unpin from top bar', sensitive: true});
+});
+
+test('with the top bar full, the pin action of an unpinned device is insensitive and says why', () => {
+    assert.deepEqual(pinActionView({local: false, pinned: false}, 5, 5),
+        {label: 'Top bar full (5 pinned)', sensitive: false});
+});
+
+test('the list scrolls only as far as an item needs to show whole', () => {
+    assert.equal(scrollDelta(100, 400, 150, 30), 0, 'already inside');
+    assert.equal(scrollDelta(100, 400, 50, 30), -50, 'above: align its top');
+    assert.equal(scrollDelta(100, 400, 480, 40), 20, 'below: align its bottom');
+    assert.equal(scrollDelta(100, 20, 150, 40), 50, 'taller than the view: align its top');
 });
