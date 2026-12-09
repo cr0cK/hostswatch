@@ -342,6 +342,7 @@ export default class HostswatchExtension extends Extension {
         this._renderId = 0;
         this._scrollId = 0;
         this._scrollIfMoved = null;
+        this._scrollTarget = null;
         this._scrollToFocus = false;
         this._sampler = new Sampler({
             collect: id => this._collect(id),
@@ -397,6 +398,7 @@ export default class HostswatchExtension extends Extension {
             global.stage.disconnect(this._scrollId);
         this._scrollId = 0;
         this._scrollIfMoved = null;
+        this._scrollTarget = null;
         // Destroying the sampler turns every reply still in flight into a no-op, and the runner
         // kills the processes themselves.
         this._sampler?.destroy();
@@ -1003,18 +1005,26 @@ export default class HostswatchExtension extends Extension {
     _queueScrollToFocus(movedFrom = null) {
         // A request that scrolls whatever happens wins over one that waits for a move.
         if (this._scrollId) {
-            if (movedFrom === null)
+            if (movedFrom === null) {
+                // Only the first unconditional request names the target: a hover in the same
+                // frame moves the key focus again and must not take the scroll.
+                if (this._scrollIfMoved !== null)
+                    this._scrollTarget = global.stage.get_key_focus();
                 this._scrollIfMoved = null;
+            }
             return;
         }
         this._scrollIfMoved = movedFrom;
+        this._scrollTarget = global.stage.get_key_focus();
         // After the next update, so the layout of the move is done when the positions are read.
         this._scrollId = global.stage.connect('after-update', () => {
             global.stage.disconnect(this._scrollId);
             this._scrollId = 0;
-            const focused = global.stage.get_key_focus();
             const ifMoved = this._scrollIfMoved;
             this._scrollIfMoved = null;
+            const target = this._scrollTarget;
+            this._scrollTarget = null;
+            const focused = ifMoved ? global.stage.get_key_focus() : target;
             if (focused && this._list?.actor.contains(focused)
                 && (!ifMoved || (focused === ifMoved.actor
                     && (this._listOffset(focused) !== ifMoved.top
