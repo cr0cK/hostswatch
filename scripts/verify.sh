@@ -862,7 +862,11 @@ menu_close
 panel_strip "$SHOTS/panel-pins-full.png"
 
 begin "Stream: one SSH process serves every sample of a device, and none is left after disable" 2
+# Pinned while the extension is off: a pin change on a running one starts a nas stream at once,
+# which the reload then kills, and the fake logs it or not depending on how far it got.
+shell_eval "Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
 gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas')]"
+: >"$HOSTSWATCH_FAKE_DIR/calls.log"
 ext_reload
 wait_for "$STATE('nDEV2').rates?.cpu !== null && $STATE('nDEV2').rates?.cpu !== undefined" 20
 first=$(shell_eval "$STATE('nDEV2').updatedAt")
