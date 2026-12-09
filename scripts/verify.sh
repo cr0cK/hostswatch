@@ -884,7 +884,16 @@ ext_reload
 wait_for "$STATE('nDEV2').rates?.cpu !== null && $STATE('nDEV2').rates?.cpu !== undefined" 20
 first=$(shell_eval "$STATE('nDEV2').updatedAt")
 before=$(fake_samples nas)
-sleep 4.5
+# Two more samples at the 2 s interval: poll for them instead of a fixed sleep, which a loaded
+# host outruns. A stream that stopped still fails, after 15 s.
+nas_sampled_twice() {
+    for _ in $(seq 150); do
+        test "$(fake_samples nas)" -ge $((before + 2)) && return 0
+        sleep 0.1
+    done
+    return 1
+}
+nas_sampled_twice || true
 check "nas sampled again ($before, then $(fake_samples nas) samples)" test "$(fake_samples nas)" -ge $((before + 2))
 check "its values refreshed" test "$(shell_eval "$STATE('nDEV2').updatedAt > $first")" = true
 check "from one ssh process in all ($(fake_count nas) started)" test "$(fake_count nas)" = 1
