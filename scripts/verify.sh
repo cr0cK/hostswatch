@@ -605,16 +605,18 @@ for i in $(seq $((last - 1)) -1 0); do
 done
 check "every Up lands on the previous row, shown whole" test "$up_ok" = true
 check "and the list is back at its top" test "$(shell_eval "$HL_EXT._scroll.vadjustment.value < 1")" = true
-# A hover grabs the key focus of the hovered row: both moves land in one frame, before the scroll runs.
+# A hover marks the row hovered and grabs its key focus: both moves land in one frame, before the scroll runs.
 shell_eval "(() => {
     const rows = $HL_EXT._devices().map(d => $HL_EXT._entries.get(d.id).row);
     rows[rows.length - 1].grab_key_focus();
+    rows[0].hover = true;
     rows[0].grab_key_focus();
     return 'ok';
 })()" >/dev/null
 sleep 0.5
 check "a hover in the frame of a keyboard move leaves the focus on the hovered row" test "$(shell_eval "global.stage.get_key_focus() === $HL_EXT._entries.get($HL_EXT._devices()[0].id).row")" = true
 check "and the list scrolled to the row the keyboard reached" test "$(row_in_view "$HL_EXT._entries.get($HL_EXT._devices()[$last].id).row")" = true
+shell_eval "$HL_EXT._entries.get($HL_EXT._devices()[0].id).row.hover = false; 'ok'" >/dev/null
 
 begin "Pinning: details that grow under a focused action keep it in view" 2
 gsettings reset "$HL_SCHEMA" pinned-devices

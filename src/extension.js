@@ -1006,10 +1006,11 @@ export default class HostswatchExtension extends Extension {
         // A request that scrolls whatever happens wins over one that waits for a move.
         if (this._scrollId) {
             if (movedFrom === null) {
-                // Only the first unconditional request names the target: a hover in the same
-                // frame moves the key focus again and must not take the scroll.
-                if (this._scrollIfMoved !== null)
-                    this._scrollTarget = global.stage.get_key_focus();
+                // The latest focus move wins, except a hover's: a pointer over a row moves the
+                // key focus in the frame of a keyboard move and must not take the scroll.
+                const focus = global.stage.get_key_focus();
+                if (!focus?.hover || this._scrollIfMoved !== null)
+                    this._scrollTarget = focus;
                 this._scrollIfMoved = null;
             }
             return;
