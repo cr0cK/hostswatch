@@ -866,6 +866,11 @@ begin "Stream: one SSH process serves every sample of a device, and none is left
 # which the reload then kills, and the fake logs it or not depending on how far it got.
 shell_eval "Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
 gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas')]"
+# A fake the earlier scenario left may still be dying: truncate the log once none is left.
+for _ in $(seq 50); do
+    pgrep -P "$HL_SHELL_PID" -f "/ssh .* nas exec sh" >/dev/null || break
+    sleep 0.1
+done
 : >"$HOSTSWATCH_FAKE_DIR/calls.log"
 ext_reload
 wait_for "$STATE('nDEV2').rates?.cpu !== null && $STATE('nDEV2').rates?.cpu !== undefined" 20
