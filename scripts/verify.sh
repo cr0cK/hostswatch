@@ -861,16 +861,24 @@ menu_shot "$SHOTS/menu-pins-full.png"
 menu_close
 panel_strip "$SHOTS/panel-pins-full.png"
 
+nas_children() {
+    pgrep -P "$HL_SHELL_PID" -f "/ssh .* nas exec sh" | wc -l
+}
 begin "Stream: one SSH process serves every sample of a device, and none is left after disable" 2
 # Pinned while the extension is off: a pin change on a running one starts a nas stream at once,
 # which the reload then kills, and the fake logs it or not depending on how far it got.
 shell_eval "Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
 gsettings set "$HL_SCHEMA" pinned-devices "[('nDEV2', 'nas')]"
-# A fake the earlier scenario left may still be dying: truncate the log once none is left.
-for _ in $(seq 50); do
-    pgrep -P "$HL_SHELL_PID" -f "/ssh .* nas exec sh" >/dev/null || break
-    sleep 0.1
-done
+# The Pins scenario left nas pinned: a fake of its stream may still be dying. Truncate the log
+# once none is left, and fail loudly if one stays (5 s).
+nas_gone() {
+    for _ in $(seq 50); do
+        test "$(nas_children)" = 0 && return 0
+        sleep 0.1
+    done
+    return 1
+}
+check "no nas ssh child is left from the Pins scenario" nas_gone
 : >"$HOSTSWATCH_FAKE_DIR/calls.log"
 ext_reload
 wait_for "$STATE('nDEV2').rates?.cpu !== null && $STATE('nDEV2').rates?.cpu !== undefined" 20
@@ -880,9 +888,6 @@ sleep 4.5
 check "nas sampled again ($before, then $(fake_samples nas) samples)" test "$(fake_samples nas)" -ge $((before + 2))
 check "its values refreshed" test "$(shell_eval "$STATE('nDEV2').updatedAt > $first")" = true
 check "from one ssh process in all ($(fake_count nas) started)" test "$(fake_count nas)" = 1
-nas_children() {
-    pgrep -P "$HL_SHELL_PID" -f "/ssh .* nas exec sh" | wc -l
-}
 check "one ssh child of the shell for nas ($(nas_children))" test "$(nas_children)" = 1
 shell_eval "Main.extensionManager.disableExtension('$HL_UUID')" >/dev/null
 sleep 1
