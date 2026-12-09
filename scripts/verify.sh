@@ -1583,8 +1583,8 @@ check "the name is ellipsized at its end, the tag and the value are not" test "$
     return [l($LROW.nameLabel), end($LROW.nameLabel), l($LROW.tagLabel), l($LROW.valueLabel)].join('|');
 })()")" = "true|true|false|false"
 # SSH.md only caps the menu: no lower bound. That the name did not fit is the END ellipsis above.
-check "the menu is 480 px wide at most" \
-    test "$(shell_eval "$HL_EXT._indicator.menu.actor.get_allocation_box().get_width() <= 480")" = true
+check "the menu is 480 px wide at most, and laid out" \
+    test "$(shell_eval "(w => w > 0 && w <= 480)($HL_EXT._indicator.menu.actor.get_allocation_box().get_width())")" = true
 check "the tag and the value are visible inside the list, which is what clips them" test "$(shell_eval "(() => {
     const row = $LROW;
     const view = $HL_EXT._scroll;
