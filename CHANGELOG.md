@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1](https://github.com/cr0cK/hostswatch/compare/v0.2.0...v0.2.1) (2026-12-09)
+
+
+### Fixed
+
+* keep a focused action in view when the status row shrinks the device list ([#58](https://github.com/cr0cK/hostswatch/issues/58)) ([25e417a](https://github.com/cr0cK/hostswatch/commit/25e417a86be259733c122ae1cfb41e66d14b5e14))
+* report a target queued for a free slot as sampling ([#54](https://github.com/cr0cK/hostswatch/issues/54)) ([3509fcc](https://github.com/cr0cK/hostswatch/commit/3509fcc59dafeeed7b46ddbb6e98f859c487b698))
+* scroll the list to the row the keyboard reached, not the one a hover took ([#61](https://github.com/cr0cK/hostswatch/issues/61)) ([3c95879](https://github.com/cr0cK/hostswatch/commit/3c95879d649b3876c251e4064a15a1e52038ae65))
+
 ## [0.2.0](https://github.com/cr0cK/hostswatch/compare/v0.1.1...v0.2.0) (2026-12-08)
 
 
