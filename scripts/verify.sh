@@ -287,6 +287,16 @@ shell_eval "Main.extensionManager.enableExtension('$HL_UUID')" >/dev/null
 wait_state "s.sample !== null"
 check "the new instance shows its own sample" test "$(shell_eval "$CHIP.value.text")" = "42%"
 
+begin "Shell exit: a fit queued after the panel box is gone does nothing"
+# The Shell destroys the box without calling disable(); taking it out reproduces that state and
+# puts it back for the next scenarios.
+check "the fit returns without an error" test "$(shell_eval "(() => {
+    const indicator = $HL_EXT._indicator, box = indicator.get_child_at_index(0);
+    indicator.remove_child(box);
+    try { $HL_EXT._fitChips(); return 'ok'; } catch (e) { return String(e); }
+    finally { indicator.add_child(box); }
+})()")" = ok
+
 # --- This device without a fake: /proc read in the Shell --------------------------------------
 # The real reader reads this machine: the checks only look at the shape of its sample, print no
 # value, and take no screenshot.
