@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/cr0cK/hostswatch/compare/v0.2.1...v0.2.2) (2026-12-20)
+
+
+### Fixed
+
+* skip the chip fit when the panel box is gone at Shell exit ([#69](https://github.com/cr0cK/hostswatch/issues/69)) ([174f6cd](https://github.com/cr0cK/hostswatch/commit/174f6cd619399166cc746dcfbb3ec1467d17f6e6))
+
 ## [0.2.1](https://github.com/cr0cK/hostswatch/compare/v0.2.0...v0.2.1) (2026-12-09)
 
 
