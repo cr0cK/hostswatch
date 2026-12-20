@@ -881,13 +881,16 @@ export default class HostswatchExtension extends Extension {
      * the `+N` chip. The first chip always shows.
      */
     _fitChips() {
-        if (!this._indicator)
+        // At Shell exit the stage tears down without disable(): a fit queued by that teardown can
+        // run after the panel box is gone, with the indicator still set.
+        const box = this._indicator?.get_child_at_index(0);
+        if (!box)
             return;
         const panel = Main.panel;
         const others = panel._rightBox.get_children()
             .filter(child => child !== this._indicator.container)
             .reduce((sum, child) => sum + (child.visible ? child.width : 0), 0);
-        const padding = this._indicator.width - this._indicator.get_child_at_index(0).width;
+        const padding = this._indicator.width - box.width;
         let room = (panel.width - panel._centerBox.width) / 2 - others - Math.max(0, padding) - CHIP_MARGIN;
         const devices = this._chipDevices();
         const chips = devices.map(device => this._chips.get(device.id)).filter(Boolean);
